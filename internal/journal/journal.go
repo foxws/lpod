@@ -173,14 +173,41 @@ func ValidLines(lines int) error {
 // may start with "-" or "+" only when a number follows, as in "-1h".
 var sincePattern = regexp.MustCompile(`^([^-+]|[-+][0-9])`)
 
-// List reads the journal for "lpod journal --json".
-func List(ctx context.Context, client podman.Client, reader Reader, options Options) (contract.Journal, error) {
+// Args are the journalctl arguments of options, after checking them.
+func (options Options) Args() ([]string, error) {
 	if err := ValidLines(options.Lines); err != nil {
-		return contract.Journal{}, err
+		return nil, err
 	}
 
 	if options.Priority < -1 || options.Priority > 7 {
-		return contract.Journal{}, errors.New("--priority takes a number from 0 to 7.") //nolint:staticcheck // printed as it is
+		return nil, errors.New("--priority takes a number from 0 to 7.") //nolint:staticcheck // printed as it is
+	}
+
+	args := []string{"--lines=" + strconv.Itoa(options.Lines)}
+
+	switch {
+	case options.Since == "boot":
+		args = append(args, "--boot")
+	case options.Since != "":
+		if !sincePattern.MatchString(options.Since) {
+			return nil, fmt.Errorf("--since takes a time journalctl reads, such as 2026-11-18, -1h or boot, not %s.", options.Since) //nolint:staticcheck // printed as it is
+		}
+
+		args = append(args, "--since="+options.Since)
+	}
+
+	if options.Priority >= 0 {
+		args = append(args, "--priority="+strconv.Itoa(options.Priority))
+	}
+
+	return args, nil
+}
+
+// List reads the journal for "lpod journal --json".
+func List(ctx context.Context, client podman.Client, reader Reader, options Options) (contract.Journal, error) {
+	optionArgs, err := options.Args()
+	if err != nil {
+		return contract.Journal{}, err
 	}
 
 	quadlets, err := client.Quadlets(ctx)
@@ -196,24 +223,7 @@ func List(ctx context.Context, client podman.Client, reader Reader, options Opti
 		}
 	}
 
-	args = append(args, "--lines="+strconv.Itoa(options.Lines))
-
-	switch {
-	case options.Since == "boot":
-		args = append(args, "--boot")
-	case options.Since != "":
-		if !sincePattern.MatchString(options.Since) {
-			return contract.Journal{}, fmt.Errorf("--since takes a time journalctl reads, such as 2026-11-18, -1h or boot, not %s.", options.Since) //nolint:staticcheck // printed as it is
-		}
-
-		args = append(args, "--since="+options.Since)
-	}
-
-	if options.Priority >= 0 {
-		args = append(args, "--priority="+strconv.Itoa(options.Priority))
-	}
-
-	entries, err := reader.Read(ctx, args...)
+	entries, err := reader.Read(ctx, append(args, optionArgs...)...)
 	if err != nil {
 		return contract.Journal{}, err
 	}

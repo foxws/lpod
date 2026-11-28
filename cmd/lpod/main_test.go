@@ -24,7 +24,7 @@ func TestRunPrintsTheVersion(t *testing.T) {
 }
 
 func TestRunHandsOffWhatIsntPorted(t *testing.T) {
-	for _, args := range [][]string{{}, {"demo", "logs", "--json"}, {"demo", "version"}, {"help"}, {"completion"}, {"--help"}} {
+	for _, args := range [][]string{{}, {"demo", "restart", "--json"}, {"demo", "files", "write", "a.conf", "--stdin", "--json"}, {"demo", "version"}, {"help"}, {"completion"}, {"--help"}} {
 		var stdout, stderr bytes.Buffer
 
 		if _, ported := run(context.Background(), args, &stdout, &stderr); ported {
@@ -93,7 +93,17 @@ func TestAsAppCommand(t *testing.T) {
 		{[]string{"demo", "status", "--json"}, []string{"_app", "status", "demo", "--json"}},
 		{[]string{"pods", "status", "--json"}, []string{"_app", "status", "pods", "--json"}},
 		{[]string{"demo", "status"}, nil},
-		{[]string{"demo", "logs", "--json"}, nil},
+		{[]string{"demo", "logs", "--lines", "5", "--json"}, []string{"_app", "logs", "demo", "--lines", "5", "--json"}},
+		{[]string{"demo", "files", "--json"}, []string{"_app", "files", "demo", "--json"}},
+		{[]string{"demo", "timers", "--json"}, []string{"_app", "timers", "demo", "--json"}},
+		{[]string{"demo", "routes", "--json"}, []string{"_app", "routes", "demo", "--json"}},
+		{[]string{"demo", "files", "write", "demo.container.d/a.conf", "--stdin", "--json"}, nil},
+		{[]string{"demo", "files", "remove", "demo.container.d/a.conf", "--json"}, nil},
+		{[]string{"demo", "timers", "set", "--stdin", "--json"}, nil},
+		{[]string{"demo", "timers", "run", "backup", "--json"}, nil},
+		{[]string{"demo", "routes", "remove", "--json"}, nil},
+		{[]string{"demo", "logs"}, nil},
+		{[]string{"demo", "restart", "--json"}, nil},
 		{[]string{"host", "status", "--json"}, nil},
 		{[]string{"auto-update", "status", "--json"}, nil},
 		{[]string{"status", "--json"}, nil},

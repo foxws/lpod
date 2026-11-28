@@ -969,6 +969,98 @@ holds "a refused set changed demo-backup.timer" cmp -s "$BACKUP_TIMER" "${WORK}/
 calls_like "^systemctl --user (daemon-reload|enable|restart|disable)" 0
 calls_like "^systemd-analyze calendar -- -h" 0
 
+test_case "APP timers lists only the application's own timers, in one call to systemctl in Go"
+printf '%s\n' '# lpod-timer: {"app": "demo-x", "name": "other", "container": "demo-x", "service": "demo-x.service", "on_calendar": ["daily"]}' \
+    > "${XDG_CONFIG_HOME}/systemd/user/demo-x-other.timer"
+printf '[Timer]\nOnCalendar=daily\n' > "${XDG_CONFIG_HOME}/systemd/user/demo-nightly.timer"
+lpod demo timers --json
+check '[.timers[].name] == ["backup"]'
+
+# The bash script asks systemctl twice for each timer, and prints an
+# on_calendar written as one string as it is...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    check '.timers[0].on_calendar == ["daily"]'
+    calls_like "^systemctl" 1
+    calls_like "^podman (ps|stats)" 0
+fi
+
+test_case "APP logs reads the journal of the application's containers"
+lpod demo logs --json
+check '(.entries | length) == 2 and .entries[0].unit == "glance" and .entries[0].priority == 3'
+keeps_contract app-logs '.entries[0]'
+calls_like "^journalctl --user --unit[ =]demo-app.service --unit[ =]demo-valkey.service --lines=100 --output=json --no-pager$" 1
+forget_calls
+lpod demo-valkey logs --lines 5 --since -1h --json
+calls_like "^journalctl --user --unit[ =]demo-app.service --unit[ =]demo-valkey.service --lines=5 --since[ =]-1h --output=json --no-pager$" 1
+lpod_status demo logs --lines 0 --json
+exited_with 1
+said "--lines takes a number from 1 to 99999."
+lpod_status ghost logs --json
+exited_with 1
+said "No application or Quadlet named ghost is installed."
+
+# The bash script passes any --since on to journalctl, and has no --since
+# boot...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    forget_calls
+    lpod_status demo logs --since --help --json
+    exited_with 1
+    calls_like "^journalctl" 0
+    lpod demo logs --since boot --json
+    calls_like "^journalctl .*--lines=100 --boot " 1
+    calls_like "^podman (ps|stats)" 0
+fi
+
+test_case "APP routes lists the stored routes, with where each one goes"
+lpod demo routes --json
+check '.routes == []'
+SITES="${HOME}/.config/pods-proxy/sites"
+mkdir -p "$SITES"
+printf '%s\n' '# Written by "lpod demo routes set".' \
+    '# lpod-routes: [{"role":"app","host":"demo.home.arpa","upstream":"systemd-demo-app:8000","main":true},{"role":"ws","host":"demo-ws.home.arpa","upstream":"systemd-demo-app:6001","main":false,"via":"main"},{"role":"cache","host":"demo-cache.home.arpa","upstream":"systemd-demo-valkey:6379","main":false}]' \
+    > "${SITES}/demo.Caddyfile"
+lpod demo routes --json
+check '[.routes[] | {role, via, target}] == [
+    {"role": "app", "via": null, "target": "systemd-demo-app:8000"},
+    {"role": "ws", "via": "main", "target": "systemd-demo-app:8000"},
+    {"role": "cache", "via": null, "target": "systemd-demo-valkey:6379"}
+]'
+keeps_contract app-routes '.routes[0]'
+
+# An on-demand application's main route goes to its socket, unless that only
+# listens on the host's loopback...
+SOCKET="${XDG_CONFIG_HOME}/systemd/user/demo-ondemand.socket"
+printf '# lpod-ondemand: {"port": 8080, "local_port": 18080, "app_port": 8000, "listen": null}\n[Socket]\n' > "$SOCKET"
+lpod demo routes --json
+check '[.routes[].target] == ["host.containers.internal:8080", "host.containers.internal:8080", "systemd-demo-valkey:6379"]'
+printf '# lpod-ondemand: {"port": 8080, "local_port": 18080, "app_port": 8000, "listen": "127.0.0.1"}\n[Socket]\n' > "$SOCKET"
+lpod demo routes --json
+check '.routes[0].target == "systemd-demo-app:8000"'
+
+# The handlers layout's file is read too...
+mv "${SITES}/demo.Caddyfile" "${SITES}/demo.caddy"
+lpod demo routes --json
+check '(.routes | length) == 3'
+
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    calls_like "^(podman (ps|stats)|systemctl)" 0
+fi
+
+test_case "APP files lists the Quadlets with their own .conf drop-ins"
+DROPINS="${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
+mkdir -p "$DROPINS" "${LPOD_TEST_HOST}/quadlets/container.d"
+printf '[Container]\nMemory=1g\n' > "${DROPINS}/memory.conf"
+printf 'not a drop-in\n' > "${DROPINS}/notes.txt"
+printf '[Container]\nPull=newer\n' > "${LPOD_TEST_HOST}/quadlets/container.d/pull.conf"
+lpod demo files --json
+check '[.files[].name] == ["demo-app.container", "demo-app.container.d/memory.conf", "demo-valkey.container", "demo-data.volume", "demo.network"]'
+check '.files[1] | .path == "'"${DROPINS}/memory.conf"'" and .content == "[Container]\nMemory=1g\n"'
+keeps_contract app-files '.files[0]'
+
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    calls_like "^(podman (ps|stats)|systemctl)" 0
+fi
+
 test_case "APP remove removes the application's Quadlets after its timers, and nothing else unless asked"
 lpod demo remove --json && check '.ok'
 calls "podman quadlet rm --force --recursive -- demo" 1
@@ -1195,6 +1287,13 @@ fi
 lpod evil restart --json && check '.ok'
 calls "systemctl --user restart evil.service" 1
 holds "--host=evil.service reached a command before --" test "$(sed 's/ -- .*//' "$LPOD_TEST_LOG" | grep -c -- '--host')" -eq 0
+
+# journalctl takes the unit as --unit=NAME, which can't be read as an
+# option, and the bash script reads the renamed unit's journal...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    lpod evil logs --json
+    calls "journalctl --user --unit=--host=evil.service --lines=100 --output=json --no-pager" 1
+fi
 
 test_case "APP remove passes names after --, and only removes the plain ones no one else uses"
 add_quadlet evil-app.container evil "$(printf '%s\n' '[Container]' \
