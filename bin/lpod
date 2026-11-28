@@ -5225,7 +5225,7 @@ case "$1" in
 esac
 
 # The actions of an application's "--json" commands below...
-LPOD_APP_ACTIONS="status|files|logs|up|down|restart|redeploy|remove|secret|ondemand|routes"
+LPOD_APP_ACTIONS="status|files|logs|up|down|restart|redeploy|remove|secret|ondemand|routes|timers"
 
 # Whether "$1 $2" is an application command for an application named like a
 # host listing, such as Pods' own "pods": "lpod pods status --json"...
