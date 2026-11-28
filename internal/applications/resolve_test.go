@@ -25,7 +25,7 @@ func TestResolveFindsTheApplicationByItsNameOrAQuadlet(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if found.Name != "immich" || len(found.Quadlets) != 3 || strings.Join(found.Services, " ") != "immich-server.service immich-pod.service" {
+		if found.Name != "immich" || len(found.Quadlets) != 3 || strings.Join(found.Services, " ") != "immich-server.service immich-pod.service" || found.Main != "immich-pod.service" {
 			t.Errorf("resolve(%q) = %+v", name, found)
 		}
 	}
@@ -36,6 +36,18 @@ func TestResolveFindsTheApplicationByItsNameOrAQuadlet(t *testing.T) {
 
 	if _, err := resolve(quadlets, "notes"); err == nil || err.Error() != "notes has no container, pod or kube Quadlet." {
 		t.Errorf("got %v for notes", err)
+	}
+}
+
+func TestResolveTakesTheShortestContainerAsTheMainUnitWithoutAPod(t *testing.T) {
+	found, err := resolve([]podman.Quadlet{
+		{Name: "shop-queue.container", UnitName: "shop-queue.service", App: "shop"},
+		{Name: "shop.container", UnitName: "shop.service", App: "shop"},
+		{Name: "shop-db.container", UnitName: "shop-db.service", App: "shop"},
+	}, "shop")
+
+	if err != nil || found.Main != "shop.service" {
+		t.Errorf("got %+v, %v, want shop.service", found, err)
 	}
 }
 

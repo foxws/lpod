@@ -76,6 +76,9 @@ func TestIsPorted(t *testing.T) {
 		{[]string{"auto-update", "--dry-run", "--json"}, true},
 		{[]string{"auto-update", "--json"}, true},
 		{[]string{"auto-update", "--dry-run"}, false},
+		{[]string{"secrets", "--json"}, true},
+		{[]string{"secrets"}, false},
+		{[]string{"secrets", "status", "--json"}, false},
 	}
 
 	for _, c := range cases {
@@ -108,6 +111,12 @@ func TestAsAppCommand(t *testing.T) {
 		{[]string{"auto-update", "status", "--json"}, nil},
 		{[]string{"status", "--json"}, nil},
 		{[]string{"container", "logs", "--json"}, nil},
+		{[]string{"shop", "ondemand", "status", "--json"}, []string{"_app", "ondemand", "status", "shop", "--json"}},
+		{[]string{"pods", "ondemand", "status", "--json"}, []string{"_app", "ondemand", "status", "pods", "--json"}},
+		{[]string{"shop", "ondemand", "--json"}, nil},
+		{[]string{"shop", "ondemand", "enable", "--port", "8080", "--json"}, nil},
+		{[]string{"shop", "ondemand", "disable", "--json"}, nil},
+		{[]string{"shop", "ondemand", "status"}, nil},
 	}
 
 	for _, c := range cases {

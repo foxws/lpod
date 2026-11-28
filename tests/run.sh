@@ -325,6 +325,23 @@ calls "$PODMAN_STATS" 1
 calls "$QUADLET_LIST" 1
 calls "$PODMAN_PS" 1
 
+test_case "secrets lists them with the applications that use them, and the missing ones"
+mkdir -p "${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
+printf '%s\n' '[Container]' 'Secret=demo-key,type=env,target=APP_KEY' 'Secret=demo-cert' > "${LPOD_TEST_HOST}/quadlets/demo-app.container.d/lpod-test.conf"
+printf 'Secret=demo-cert,type=mount\n' >> "${LPOD_TEST_HOST}/quadlets/glance.container"
+lpod secrets --json
+check '.secrets == [
+    {"name": "backup-s3-key", "driver": "pass", "updated_at": "2026-07-15T09:00:00+00:00", "used_by": []},
+    {"name": "demo-key", "driver": "file", "updated_at": "2026-10-25T09:00:00+00:00", "used_by": ["demo"]}
+]'
+check '.missing == [{"name": "demo-cert", "used_by": ["demo", "glance"]}]'
+keeps_contract secrets '.secrets[0]'
+keeps_contract secrets '.missing[0]'
+calls "podman secret ls --quiet" 1
+calls_like "^podman secret inspect " 1
+calls_like "^podman (ps|stats)" 0
+calls_like "showsecret" 0
+
 test_case "pods"
 lpod pods --json
 keeps_contract pods '.pods[0]'
@@ -1243,6 +1260,16 @@ check '.ondemand | .enabled and (.listening | not)'
 "${ROOT}/tests/stubs/systemctl" --user start shop.service
 lpod shop ondemand status --json
 check '.ondemand.awake'
+
+# The bash script reads the application with podman stats, and asks
+# systemctl once for each unit...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    forget_calls
+    lpod shop ondemand status --json
+    calls "systemctl --user show --property=Id,ActiveState --timestamp=unix -- shop.service shop-ondemand.socket" 1
+    calls_like "^systemctl" 1
+    calls_like "^podman (ps|stats)" 0
+fi
 
 test_case "APP ondemand enable without workers or a schedule, for a pod, on every address or one IPv6 address"
 add_quadlet media.pod media $'[Pod]\nPublishPort=9000:80' media-pod.service

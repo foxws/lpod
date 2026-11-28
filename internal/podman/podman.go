@@ -458,6 +458,38 @@ func (c Client) AutoUpdateDryRun(ctx context.Context) ([]Update, error) {
 	return updates, nil
 }
 
+// Secret is a secret in "podman secret inspect", without its value.
+type Secret struct {
+	ID   string `json:"ID"`
+	Spec struct {
+		Name   string `json:"Name"`
+		Driver struct {
+			Name string `json:"Name"`
+		} `json:"Driver"`
+	} `json:"Spec"`
+	// UpdatedAt is a time such as "2026-11-17T10:00:00.123456789+01:00".
+	UpdatedAt string `json:"UpdatedAt"`
+}
+
+// Secrets runs "podman secret ls" for the secrets' IDs, and then "podman
+// secret inspect" for them, which has when each was last changed. Neither
+// prints a secret's value. It runs no inspect when there are none.
+func (c Client) Secrets(ctx context.Context) ([]Secret, error) {
+	out, err := c.Run(ctx, c.Binary, "secret", "ls", "--quiet")
+	if err != nil {
+		return nil, err
+	}
+
+	ids := strings.Fields(string(out))
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	var secrets []Secret
+
+	return secrets, c.json(ctx, &secrets, append([]string{"secret", "inspect", "--"}, ids...)...)
+}
+
 // Quadlets runs "podman quadlet list": the Quadlets installed for this user,
 // or for the system as root.
 func (c Client) Quadlets(ctx context.Context) ([]Quadlet, error) {

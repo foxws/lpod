@@ -11,6 +11,7 @@ import (
 	"github.com/foxws/lpod/internal/applications"
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/journal"
+	"github.com/foxws/lpod/internal/ondemand"
 	"github.com/foxws/lpod/internal/quadlet"
 	"github.com/foxws/lpod/internal/routes"
 	"github.com/foxws/lpod/internal/runner"
@@ -34,6 +35,14 @@ var appActions = map[string][]string{
 	"routes": {"set", "remove"},
 }
 
+// appSubcommands are the actions lpod answers in Go only with a
+// subcommand, which comes before APP in the hidden command, such as "lpod
+// demo ondemand status --json" as "lpod _app ondemand status demo --json".
+// The action's other subcommands are the bash script's.
+var appSubcommands = map[string]string{
+	"ondemand": "status",
+}
+
 // listingNames are the listings an application may be named like, as in
 // "lpod pods status --json" for Pods' own application, as the bash script
 // has them.
@@ -49,12 +58,21 @@ func asAppCommand(root *cobra.Command, args []string) ([]string, bool) {
 		return args, false
 	}
 
-	if subcommands, ok := appActions[args[1]]; !ok || (len(args) > 2 && slices.Contains(subcommands, args[2])) {
+	subcommand, withSubcommand := appSubcommands[args[1]]
+
+	switch subcommands, ok := appActions[args[1]]; {
+	case withSubcommand && (len(args) < 3 || args[2] != subcommand):
+		return args, false
+	case !withSubcommand && (!ok || (len(args) > 2 && slices.Contains(subcommands, args[2]))):
 		return args, false
 	}
 
 	if command, _, err := root.Find(args[:1]); err == nil && command != root && !slices.Contains(listingNames, args[0]) {
 		return args, false
+	}
+
+	if withSubcommand {
+		return append([]string{appCommand, args[1], args[2], args[0]}, args[3:]...), true
 	}
 
 	return append([]string{appCommand, args[1], args[0]}, args[2:]...), true
@@ -136,7 +154,7 @@ func newApp() *cobra.Command {
 	}
 
 	status.Flags().Bool("json", false, "print it as JSON, which is the only way it prints it")
-	app.AddCommand(status, newAppFiles(), newAppLogs(), newAppTimers(), newAppRoutes())
+	app.AddCommand(status, newAppFiles(), newAppLogs(), newAppTimers(), newAppRoutes(), newAppOnDemand())
 
 	return app
 }
@@ -255,6 +273,37 @@ func newAppRoutes() *cobra.Command {
 	}
 
 	command.Flags().Bool("json", false, "print them as JSON, which is the only way it prints them")
+
+	return command
+}
+
+// newAppOnDemand returns "lpod APP ondemand status --json".
+func newAppOnDemand() *cobra.Command {
+	command := &cobra.Command{Use: "ondemand", Short: "Show whether an application starts on demand"}
+
+	status := &cobra.Command{
+		Use:   "status APP --json",
+		Short: "Show an application's on-demand settings, and whether it listens and is awake",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := resolve(cmd, args[0])
+			if err != nil {
+				return err
+			}
+
+			_, systemdClient := clients()
+
+			payload, err := ondemand.Status(cmd.Context(), systemdClient, systemd.UnitDir(rootful(), os.Getenv), app.Name, app.Main)
+			if err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), payload)
+		},
+	}
+
+	status.Flags().Bool("json", false, "print it as JSON, which is the only way it prints it")
+	command.AddCommand(status)
 
 	return command
 }

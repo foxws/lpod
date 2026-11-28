@@ -24,6 +24,9 @@ type Resolved struct {
 	Quadlets []podman.Quadlet
 	// Services are the units of its containers, pods and kubes.
 	Services []string
+	// Main is its main unit, as "lpod apps" has it: its .pod, else its
+	// .kube, else its .container, with the shortest name.
+	Main string
 }
 
 // Resolve finds the application name, which is an application or one of
@@ -68,6 +71,23 @@ func resolve(quadlets []podman.Quadlet, name string) (Resolved, error) {
 			if quadlet.Ext() == ext {
 				found.Services = append(found.Services, quadlet.UnitName)
 			}
+		}
+	}
+
+	// The main unit, as build chooses it...
+	for _, ext := range []string{"pod", "kube", "container"} {
+		var main *podman.Quadlet
+
+		for i, quadlet := range found.Quadlets {
+			if quadlet.Ext() == ext && (main == nil || len(quadlet.Name) < len(main.Name)) {
+				main = &found.Quadlets[i]
+			}
+		}
+
+		if main != nil {
+			found.Main = main.UnitName
+
+			break
 		}
 	}
 

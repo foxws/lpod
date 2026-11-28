@@ -258,6 +258,83 @@ type ContainerUsage struct {
 	SampledAt Time    `json:"sampled_at"`
 }
 
+// Secrets is what "lpod secrets --json" prints (secrets.json).
+type Secrets struct {
+	Contract int      `json:"contract"`
+	Secrets  []Secret `json:"secrets"`
+	// Missing are the secrets Quadlets use that don't exist.
+	Missing []MissingSecret `json:"missing"`
+}
+
+// Secret is a Podman secret, without its value, and the applications whose
+// Quadlets use it.
+type Secret struct {
+	Name string `json:"name"`
+	// Driver is such as "file", "pass" or "shell".
+	Driver    string   `json:"driver"`
+	UpdatedAt Time     `json:"updated_at"`
+	UsedBy    []string `json:"used_by"`
+}
+
+// MissingSecret is a secret Quadlets use that doesn't exist, which keeps
+// their containers from starting.
+type MissingSecret struct {
+	Name   string   `json:"name"`
+	UsedBy []string `json:"used_by"`
+}
+
+// AppOnDemand is what "lpod APP ondemand status --json" prints
+// (ondemand-status.json).
+type AppOnDemand struct {
+	Contract int            `json:"contract"`
+	OnDemand OnDemandStatus `json:"ondemand"`
+}
+
+// OnDemandStatus says whether an application is on demand, whether its
+// socket listens and the app is awake, and the settings "lpod APP ondemand
+// enable" was given, which are null when it's off.
+type OnDemandStatus struct {
+	Enabled   bool `json:"enabled"`
+	Listening bool `json:"listening"`
+	Awake     bool `json:"awake"`
+	OnDemandSettings
+}
+
+// OnDemandSettings are what "lpod APP ondemand enable" was given, as it
+// stores them on the "# lpod-ondemand:" line of the socket.
+type OnDemandSettings struct {
+	// Port is the port the socket listens on, LocalPort the one the app
+	// publishes on the host's loopback for the proxy, and AppPort the one
+	// it listens on in its container.
+	Port      *int `json:"port"`
+	LocalPort *int `json:"local_port"`
+	AppPort   *int `json:"app_port"`
+	// Listen is the address the socket listens on, or null for every one.
+	Listen *string `json:"listen"`
+	// IdleTimeout is such as "10min".
+	IdleTimeout *string `json:"idle_timeout"`
+	// Workers are the containers that stop when the app is idle.
+	Workers   []string           `json:"workers"`
+	IdleCheck *OnDemandIdleCheck `json:"idle_check"`
+	Schedule  *OnDemandSchedule  `json:"schedule"`
+}
+
+// OnDemandIdleCheck is the command that says whether the app is idle, and
+// the container and user it runs as.
+type OnDemandIdleCheck struct {
+	Container string  `json:"container"`
+	User      *string `json:"user"`
+	Command   string  `json:"command"`
+}
+
+// OnDemandSchedule is the scheduler container, the times it runs at, such
+// as "*:00", and its environment.
+type OnDemandSchedule struct {
+	Container   string            `json:"container"`
+	At          []string          `json:"at"`
+	Environment map[string]string `json:"environment"`
+}
+
 // Pods is what "lpod pods --json" prints (pods.json).
 type Pods struct {
 	Contract int   `json:"contract"`
