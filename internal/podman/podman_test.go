@@ -428,3 +428,43 @@ func TestExec(t *testing.T) {
 		t.Errorf("ran %q with stdin %v, want no stdin", call, gotStdin)
 	}
 }
+
+func TestRemove(t *testing.T) {
+	for _, kind := range []string{"secret", "volume", "network"} {
+		client := Client{Binary: "podman", Run: answer("podman "+kind+" rm -- demo", "demo\n")}
+
+		if err := client.Remove(context.Background(), kind, "demo"); err != nil {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+}
+
+func TestCreateSecretPassesTheValueOnStdin(t *testing.T) {
+	var call, value string
+
+	client := Client{Binary: "podman", Stream: func(_ context.Context, stdin io.Reader, _, stderr io.Writer, name string, args ...string) (int, error) {
+		call = strings.Join(append([]string{name}, args...), " ")
+		read, _ := io.ReadAll(stdin)
+		value = string(read)
+
+		if strings.Contains(call, "taken") {
+			_, _ = io.WriteString(stderr, "Error: taken: secret name in use\n")
+
+			return 125, nil
+		}
+
+		return 0, nil
+	}}
+
+	if err := client.CreateSecret(context.Background(), "db-password", "pass", true, strings.NewReader("s3cret")); err != nil {
+		t.Fatal(err)
+	}
+
+	if call != "podman secret create --driver=pass --replace -- db-password -" || value != "s3cret" {
+		t.Errorf("ran %q with %q", call, value)
+	}
+
+	if err := client.CreateSecret(context.Background(), "taken", "file", false, strings.NewReader("x")); err == nil || err.Error() != "podman secret: Error: taken: secret name in use" {
+		t.Errorf("got %v", err)
+	}
+}

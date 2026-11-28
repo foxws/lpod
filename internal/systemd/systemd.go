@@ -76,6 +76,58 @@ func (c Client) Act(ctx context.Context, action string, wait bool, units ...stri
 	return err
 }
 
+// systemctl runs systemctl with args, in the Client's scope.
+func (c Client) systemctl(ctx context.Context, args ...string) error {
+	_, err := c.Run(ctx, c.Systemctl[0], append(append([]string{}, c.Systemctl[1:]...), args...)...)
+
+	return err
+}
+
+// DaemonReload runs "systemctl daemon-reload", so systemd reads the units
+// and drop-ins again.
+func (c Client) DaemonReload(ctx context.Context) error {
+	return c.systemctl(ctx, "daemon-reload")
+}
+
+// EnableNow runs "systemctl enable --now" for units: they start now, and
+// at every boot.
+func (c Client) EnableNow(ctx context.Context, units ...string) error {
+	return c.systemctl(ctx, append([]string{"enable", "--now", "--"}, units...)...)
+}
+
+// DisableNow runs "systemctl disable --now" for units: they stop now, and
+// no longer start at boot.
+func (c Client) DisableNow(ctx context.Context, units ...string) error {
+	return c.systemctl(ctx, append([]string{"disable", "--now", "--"}, units...)...)
+}
+
+// TryRestart runs "systemctl try-restart" for units: the ones that run
+// restart, and the others stay as they are.
+func (c Client) TryRestart(ctx context.Context, units ...string) error {
+	return c.systemctl(ctx, append([]string{"try-restart", "--"}, units...)...)
+}
+
+// SetLinger runs "loginctl enable-linger" or "disable-linger" for user, so
+// systemd keeps their services running after they log out, or not.
+func (c Client) SetLinger(ctx context.Context, user string, on bool) error {
+	action := "disable-linger"
+	if on {
+		action = "enable-linger"
+	}
+
+	_, err := c.Run(ctx, "loginctl", action, "--", user)
+
+	return err
+}
+
+// ValidCalendar says whether systemd takes expression as an OnCalendar=
+// value, with "systemd-analyze calendar".
+func (c Client) ValidCalendar(ctx context.Context, expression string) error {
+	_, err := c.Run(ctx, "systemd-analyze", "calendar", "--", expression)
+
+	return err
+}
+
 // Kill runs "systemctl kill" with signal, such as "SIGKILL", for units.
 func (c Client) Kill(ctx context.Context, signal string, units ...string) error {
 	args := append([]string{}, c.Systemctl[1:]...)

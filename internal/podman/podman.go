@@ -597,6 +597,42 @@ func (c Client) Exec(ctx context.Context, e Exec, stdin io.Reader, stdout, stder
 	return c.Stream(ctx, stdin, stdout, stderr, c.Binary, args...)
 }
 
+// Remove runs "podman KIND rm" for name, where kind is "secret", "volume"
+// or "network". Podman refuses a volume or network a container uses.
+func (c Client) Remove(ctx context.Context, kind, name string) error {
+	_, err := c.Run(ctx, c.Binary, kind, "rm", "--", name)
+
+	return err
+}
+
+// CreateSecret runs "podman secret create" for name, with the driver,
+// such as "file", and value as its stdin: the value never shows in the
+// arguments, so not in the process list either. With replace, it replaces a
+// secret of that name.
+func (c Client) CreateSecret(ctx context.Context, name, driver string, replace bool, value io.Reader) error {
+	args := []string{"secret", "create", "--driver=" + driver}
+	if replace {
+		args = append(args, "--replace")
+	}
+
+	args = append(args, "--", name, "-")
+
+	var stderr bytes.Buffer
+
+	code, err := c.Stream(ctx, value, io.Discard, &stderr, c.Binary, args...)
+	if err != nil {
+		return err
+	}
+
+	if code != 0 {
+		lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+
+		return fmt.Errorf("podman secret: %s", lines[len(lines)-1])
+	}
+
+	return nil
+}
+
 // Quadlets runs "podman quadlet list": the Quadlets installed for this user,
 // or for the system as root.
 func (c Client) Quadlets(ctx context.Context) ([]Quadlet, error) {
