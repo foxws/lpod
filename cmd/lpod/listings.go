@@ -14,6 +14,7 @@ import (
 	"github.com/foxws/lpod/internal/podman"
 	"github.com/foxws/lpod/internal/pods"
 	"github.com/foxws/lpod/internal/quadlet"
+	"github.com/foxws/lpod/internal/secrets"
 	"github.com/foxws/lpod/internal/volumes"
 )
 
@@ -67,6 +68,9 @@ func newListings() []*cobra.Command {
 		}),
 		newListing("networks", "List the networks, with what uses them", func(ctx context.Context, client podman.Client) (any, error) {
 			return networks.List(ctx, client, quadlet.SearchDirs(rootful()))
+		}),
+		newListing("secrets", "List the secrets, without their values, with what uses them and what's missing", func(ctx context.Context, client podman.Client) (any, error) {
+			return secrets.List(ctx, client, quadlet.SearchDirs(rootful()))
 		}),
 	}
 }

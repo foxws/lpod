@@ -302,3 +302,33 @@ func TestLogsRunsCombined(t *testing.T) {
 		t.Errorf("got %q, %v", out, err)
 	}
 }
+
+func TestSecrets(t *testing.T) {
+	client := Client{Binary: "podman", Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		switch call := strings.Join(append([]string{name}, args...), " "); call {
+		case "podman secret ls --quiet":
+			return []byte("aaa\nbbb\n"), nil
+		case "podman secret inspect -- aaa bbb":
+			return []byte(`[{"ID": "aaa", "Spec": {"Name": "db-password", "Driver": {"Name": "file"}}, "UpdatedAt": "2026-10-25T09:00:00.5Z"}, {"ID": "bbb", "Spec": {"Name": "token"}}]`), nil
+		default:
+			return nil, errors.New("unexpected call: " + call)
+		}
+	}}
+
+	secrets, err := client.Secrets(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(secrets) != 2 || secrets[0].Spec.Name != "db-password" || secrets[0].Spec.Driver.Name != "file" || secrets[0].UpdatedAt != "2026-10-25T09:00:00.5Z" {
+		t.Errorf("got %+v", secrets)
+	}
+}
+
+func TestSecretsWithoutAny(t *testing.T) {
+	client := Client{Binary: "podman", Run: answer("podman secret ls --quiet", "\n")}
+
+	if secrets, err := client.Secrets(context.Background()); err != nil || secrets != nil {
+		t.Errorf("got %+v, %v, want none and no inspect", secrets, err)
+	}
+}

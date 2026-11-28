@@ -192,6 +192,14 @@ case "$*" in
     # The secret's value comes on stdin, and is kept to compare...
     "secret create "*) cat > "$HOST/secret-value" ;;
     "cp "*) ;;
+    "secret ls --quiet") jq -r '.[].ID' "$HOST/secrets.json" ;;
+    # The secrets of LPOD_TEST_HOST/secrets.json with the IDs, which may come
+    # after "--"...
+    "secret inspect "*)
+        shift 2
+        if [ "${1:-}" == "--" ]; then shift; fi
+        jq '[.[] | select(.ID | IN($ARGS.positional[]))]' --args "$@" < "$HOST/secrets.json"
+        ;;
     "container inspect --format "*) shift 3; inspect_containers table "$@" ;;
     "container inspect "*) shift 2; inspect_containers "" "$@" ;;
     *) echo "podman stub: unexpected call: $*" >&2; exit 1 ;;
