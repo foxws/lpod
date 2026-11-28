@@ -233,6 +233,16 @@ type EnvironmentVariable struct {
 	Value string `json:"value"`
 }
 
+// ContainerExec is what "lpod container NAME exec --json -- COMMAND"
+// prints (container-exec.json): the command's exit code, and the end of
+// its output.
+type ContainerExec struct {
+	Contract int    `json:"contract"`
+	ExitCode int    `json:"exit_code"`
+	Stdout   string `json:"stdout"`
+	Stderr   string `json:"stderr"`
+}
+
 // ContainerStats is what "lpod container NAME stats --json" prints
 // (container-stats.json).
 type ContainerStats struct {

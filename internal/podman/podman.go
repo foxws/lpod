@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"path"
 	"strconv"
@@ -25,6 +26,8 @@ type Client struct {
 	// Combined runs the commands whose stdout and stderr are read
 	// together, such as "podman logs". It's Run when it's nil.
 	Combined runner.Func
+	// Stream runs "podman exec", with its input and output.
+	Stream runner.StreamFunc
 }
 
 // New returns a Client for the podman that getenv names in
@@ -35,7 +38,7 @@ func New(getenv func(string) string, run runner.Func) Client {
 		binary = "podman"
 	}
 
-	return Client{Binary: binary, Run: run, Combined: runner.Combined}
+	return Client{Binary: binary, Run: run, Combined: runner.Combined, Stream: runner.Stream}
 }
 
 // Info is the part of "podman info" lpod reads.
@@ -522,6 +525,58 @@ func (c Client) Prune(ctx context.Context, kind string) ([]string, error) {
 	}
 
 	return strings.Fields(string(out)), nil
+}
+
+// Act runs "podman start", "stop" or "restart" for the container name,
+// for a container Quadlet doesn't run.
+func (c Client) Act(ctx context.Context, action, name string) error {
+	_, err := c.Run(ctx, c.Binary, action, "--", name)
+
+	return err
+}
+
+// Exec is a command to run in a container with "podman exec".
+type Exec struct {
+	Container string
+	// Command is the command and its arguments.
+	Command []string
+	// User and Workdir are passed on when they're set.
+	User    string
+	Workdir string
+	// Interactive passes stdin on to the command. Without it, the command
+	// reads nothing.
+	Interactive bool
+}
+
+// ExecError is the exit code podman exec gives its own errors, such as an
+// unknown user, rather than the command's.
+const ExecError = 125
+
+// Exec runs e in its container, with stdin when e is interactive, and
+// writes its output to stdout and stderr. It returns the exit code, which
+// is ExecError for Podman's own errors.
+func (c Client) Exec(ctx context.Context, e Exec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	args := []string{"exec"}
+
+	if e.Interactive {
+		args = append(args, "--interactive")
+	} else {
+		stdin = nil
+	}
+
+	// A value is joined to its flag, so one that starts with "-" can't be
+	// read as another flag...
+	if e.User != "" {
+		args = append(args, "--user="+e.User)
+	}
+
+	if e.Workdir != "" {
+		args = append(args, "--workdir="+e.Workdir)
+	}
+
+	args = append(append(args, "--", e.Container), e.Command...)
+
+	return c.Stream(ctx, stdin, stdout, stderr, c.Binary, args...)
 }
 
 // Quadlets runs "podman quadlet list": the Quadlets installed for this user,
