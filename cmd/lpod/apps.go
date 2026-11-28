@@ -32,7 +32,7 @@ var appActions = map[string][]string{
 	"status":   nil,
 	"files":    {"write", "remove"},
 	"logs":     nil,
-	"timers":   {"set", "remove", "run"},
+	"timers":   nil,
 	"routes":   {"set", "remove"},
 	"up":       nil,
 	"down":     nil,
@@ -47,6 +47,9 @@ var appActions = map[string][]string{
 var appSubcommands = map[string]string{
 	"ondemand": "status",
 }
+
+// timerSubcommands are the subcommands of "lpod APP timers".
+var timerSubcommands = []string{"set", "remove", "run"}
 
 // listingNames are the listings an application may be named like, as in
 // "lpod pods status --json" for Pods' own application, as the bash script
@@ -81,6 +84,22 @@ func asAppCommand(root *cobra.Command, args []string) ([]string, bool) {
 
 	if withSubcommand {
 		return append([]string{appCommand, args[1], args[2], args[0]}, args[3:]...), true
+	}
+
+	// timers has subcommands, which go first, and APP last, after "--", so
+	// an application named like one, such as "run", is still the
+	// application...
+	if args[1] == "timers" {
+		rest := args[2:]
+		if len(rest) > 0 && slices.Contains(timerSubcommands, rest[0]) {
+			translated := append([]string{appCommand, "timers", rest[0]}, rest[1:]...)
+
+			return append(translated, "--", args[0]), true
+		}
+
+		translated := append([]string{appCommand, "timers"}, rest...)
+
+		return append(translated, "--", args[0]), true
 	}
 
 	return append([]string{appCommand, args[1], args[0]}, args[2:]...), true
@@ -232,7 +251,8 @@ func newAppLogs() *cobra.Command {
 	return command
 }
 
-// newAppTimers returns "lpod APP timers --json".
+// newAppTimers returns "lpod APP timers --json", with "set --stdin",
+// "remove" and "run NAME" under it. APP comes last.
 func newAppTimers() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "timers APP --json",
@@ -257,7 +277,87 @@ func newAppTimers() *cobra.Command {
 
 	command.Flags().Bool("json", false, "print them as JSON, which is the only way it prints them")
 
+	var stdin bool
+
+	set := &cobra.Command{
+		Use:   "set APP --stdin --json",
+		Short: "Replace an application's timers with the ones on stdin",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := timers.RequireStdin(stdin); err != nil {
+				return err
+			}
+
+			app, err := resolve(cmd, args[0])
+			if err != nil {
+				return err
+			}
+
+			if err := timerMachine().Set(cmd.Context(), app.Name, app.Quadlets, cmd.InOrStdin()); err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	set.Flags().BoolVar(&stdin, "stdin", false, `read the timers from stdin, as {"timers": [...]}, which is the only way they're read`)
+
+	remove := &cobra.Command{
+		Use:   "remove APP --json",
+		Short: "Remove an application's timers",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := resolve(cmd, args[0])
+			if err != nil {
+				return err
+			}
+
+			if err := timerMachine().Remove(cmd.Context(), app.Name, app.Quadlets); err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	run := &cobra.Command{
+		Use:   "run NAME APP --json",
+		Short: "Start the container of one of an application's timers now, without waiting",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := resolve(cmd, args[len(args)-1])
+			if err != nil {
+				return err
+			}
+
+			name := ""
+			if len(args) == 2 {
+				name = args[0]
+			}
+
+			if err := timerMachine().Run(cmd.Context(), app.Name, name); err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	for _, sub := range []*cobra.Command{set, remove, run} {
+		sub.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	}
+
+	command.AddCommand(set, remove, run)
+
 	return command
+}
+
+// timerMachine changes the timers on the host lpod runs on.
+func timerMachine() timers.Machine {
+	_, systemdClient := clients()
+
+	return timers.Machine{Systemd: systemdClient, Dir: systemd.UnitDir(rootful(), os.Getenv)}
 }
 
 // newAppRoutes returns "lpod APP routes --json".

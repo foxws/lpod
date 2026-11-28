@@ -1167,8 +1167,8 @@ holds "demo-warm.timer has directives it wasn't given" test "$(grep -cE '^(Persi
 holds "the TimeoutStartSec drop-in isn't as expected" cmp -s "${DROPINS}/lpod-timer.conf" <(printf '# Written by "lpod demo timers set". See "Timers" in lpod'"'"'s docs/commands.md.\n[Service]\nTimeoutStartSec=1h\n')
 holds "demo-valkey got a drop-in without a timeout" test ! -e "${LPOD_TEST_HOST}/quadlets/demo-valkey.container.d"
 calls "systemctl --user daemon-reload" 1
-calls "systemctl --user enable demo-backup.timer demo-warm.timer" 1
-calls "systemctl --user restart demo-backup.timer demo-warm.timer" 1
+calls_like "^systemctl --user enable (-- )?demo-backup.timer demo-warm.timer$" 1
+calls_like "^systemctl --user restart (-- )?demo-backup.timer demo-warm.timer$" 1
 lpod demo timers --json
 check '[.timers[] | {name, container, service, on_calendar}] == [
     {"name": "backup", "container": "demo-app", "service": "demo-app.service", "on_calendar": ["daily", "Mon *-*-* 03:00"]},
@@ -1180,12 +1180,12 @@ test_case "APP timers set replaces the timers, and remove removes them with thei
 lpod demo timers set --stdin --json <<< "$TIMERS"
 forget_calls
 lpod demo timers set --stdin --json <<< '{"timers": [{"name": "warm", "container": "demo-valkey", "on_calendar": "hourly"}]}' && check '.ok'
-calls "systemctl --user disable --now demo-backup.timer" 1
+calls_like "^systemctl --user disable --now (-- )?demo-backup.timer$" 1
 holds "demo-backup.timer is still there" test ! -e "$BACKUP_TIMER"
 holds "the timer's drop-in directory is still there" test ! -e "$DROPINS"
 holds "demo-warm.timer wasn't replaced" grep -qx 'OnCalendar=hourly' "${XDG_CONFIG_HOME}/systemd/user/demo-warm.timer"
 lpod demo timers remove --json && check '.ok'
-calls "systemctl --user disable --now demo-warm.timer" 2
+calls_like "^systemctl --user disable --now (-- )?demo-warm.timer$" 2
 lpod demo timers --json
 check '.timers == []'
 lpod demo timers set --stdin --json <<< '{"timers": []}' && check '.ok'
@@ -1193,7 +1193,7 @@ calls_like "^systemctl --user enable" 1
 
 test_case "APP timers run starts the timer's service without waiting"
 lpod demo timers run backup --json && check '.ok'
-calls "systemctl --user --no-block start demo-app.service" 1
+calls_like "^systemctl --user --no-block start (-- )?demo-app.service$" 1
 lpod_status demo timers run ghost --json
 exited_with 1
 said "demo has no timer named ghost."
