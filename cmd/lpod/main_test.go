@@ -91,6 +91,12 @@ func TestIsPorted(t *testing.T) {
 		{[]string{"volume", "export", "demo-data", "--stop", "--json"}, false},
 		{[]string{"network", "rm", "-f", "--json"}, true},
 		{[]string{"network", "rm", "iot"}, false},
+		{[]string{"quadlet", "check", "--stdin", "--json"}, true},
+		{[]string{"quadlet", "install", "hello", "--start", "--stdin", "--json"}, true},
+		{[]string{"quadlet", "install", "-rf", "--stdin", "--json"}, true},
+		{[]string{"quadlet", "fetch", "https://github.com/foxws/quadlets", "--ref", "main", "--json"}, false},
+		{[]string{"quadlet", "catalog", "https://github.com/foxws/quadlets", "--ref", "main", "--json"}, false},
+		{[]string{"quadlet", "check", "--stdin"}, false},
 		{[]string{"auto-update", "--dry-run", "--json"}, true},
 		{[]string{"auto-update", "--json"}, true},
 		{[]string{"auto-update", "--dry-run"}, false},
@@ -203,6 +209,17 @@ func TestUnknownFlagsAreReportedAsTheBashScriptDoes(t *testing.T) {
 
 		if code, _ := run(context.Background(), strings.Fields(args), &stdout, &stderr); code != 1 || stderr.String() != want {
 			t.Errorf("%s: got %d and %q, want %q", args, code, stderr.String(), want)
+		}
+	}
+}
+
+func TestRunRefusesAnApplicationNameThatLooksLikeAFlag(t *testing.T) {
+	for _, name := range []string{"-rf", "--all", "../hello", ""} {
+		var stdout, stderr bytes.Buffer
+
+		code, ported := run(context.Background(), []string{"quadlet", "install", name, "--stdin", "--json"}, &stdout, &stderr)
+		if !ported || code != 1 || stderr.String() != "Invalid application name: "+name+".\n" {
+			t.Errorf("%q: got %v, %d and %q", name, ported, code, stderr.String())
 		}
 	}
 }

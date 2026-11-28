@@ -86,6 +86,11 @@ function run_exec {
 function install_quadlets {
     local APP="${1#--application=}" REPLACE="${2#--replace=}" DIR="$3" FILE NAME UNIT
 
+    # The directory may come after "--", as it does from lpod in Go...
+    if [ "$DIR" == "--" ]; then
+        DIR="$4"
+    fi
+
     for FILE in "$DIR"/*; do
         NAME="$(basename "$FILE")"
 
