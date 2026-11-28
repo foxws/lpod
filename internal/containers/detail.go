@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/journal"
+	"github.com/foxws/lpod/internal/names"
 	"github.com/foxws/lpod/internal/podman"
 	"github.com/foxws/lpod/internal/quadlet"
 	"github.com/foxws/lpod/internal/systemd"
@@ -39,17 +39,13 @@ type found struct {
 	Quadlet *podman.Quadlet
 }
 
-// namePattern is a name lpod takes, as the bash script's valid_name: it
-// can't be an option or a path. Podman's names and IDs are all of this form.
-var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]{0,252}$`)
-
 // find reads the containers and Quadlets, and finds name among the
 // containers: by its name, or by its ID or the start of it, at least as
 // much of it as Podman shows (12 characters). A pod's infra container
 // isn't one. Only the container found reaches Podman afterwards, not name.
 func find(ctx context.Context, client podman.Client, name string) (found, error) {
-	if !namePattern.MatchString(name) {
-		return found{}, fmt.Errorf("Invalid name: %s.", name) //nolint:staticcheck // printed as it is
+	if err := names.Valid(name); err != nil {
+		return found{}, err
 	}
 
 	containers, err := client.Containers(ctx)

@@ -198,3 +198,33 @@ func TestEscape(t *testing.T) {
 		}
 	}
 }
+
+func TestUnitFileCommands(t *testing.T) {
+	var calls []string
+	client := New(false, func(_ context.Context, name string, args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(append([]string{name}, args...), " "))
+
+		return nil, nil
+	})
+
+	ctx := context.Background()
+	_ = client.DaemonReload(ctx)
+	_ = client.EnableNow(ctx, "podman-auto-update.timer")
+	_ = client.DisableNow(ctx, "podman-auto-update.timer")
+	_ = client.TryRestart(ctx, "podman-auto-update.timer")
+	_ = client.SetLinger(ctx, "blue", true)
+	_ = client.SetLinger(ctx, "blue", false)
+
+	want := []string{
+		"systemctl --user daemon-reload",
+		"systemctl --user enable --now -- podman-auto-update.timer",
+		"systemctl --user disable --now -- podman-auto-update.timer",
+		"systemctl --user try-restart -- podman-auto-update.timer",
+		"loginctl enable-linger -- blue",
+		"loginctl disable-linger -- blue",
+	}
+
+	if strings.Join(calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("ran\n%s", strings.Join(calls, "\n"))
+	}
+}

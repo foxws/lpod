@@ -1471,9 +1471,59 @@ exited_with 1
 said "--stdin"
 calls_like "^podman secret" 0
 lpod secret create db-password --stdin --json < <(printf 's3cret') && check '.ok'
-calls "podman secret create --driver file db-password -" 1
+calls_like "^podman secret create --driver[ =]file (-- )?db-password -$" 1
 calls_like "s3cret" 0
 holds "podman didn't get the secret's value on stdin" grep -qxF s3cret "${LPOD_TEST_HOST}/secret-value"
+lpod secret create db-password --driver pass --replace --stdin --json < <(printf 'n3w') && check '.ok'
+calls_like "^podman secret create --driver[ =]pass --replace (-- )?db-password -$" 1
+holds "podman didn't get the new value on stdin" grep -qxF n3w "${LPOD_TEST_HOST}/secret-value"
+lpod_status secret create db-password --driver vault --stdin --json < /dev/null
+exited_with 1
+said "Unknown driver: vault. Use file, pass or shell."
+lpod secret rm db-password --json && check '.ok'
+calls_like "^podman secret rm (-- )?db-password$" 1
+
+test_case "volume rm and network rm remove one by its name"
+lpod volume rm demo-data --json && check '.ok'
+calls_like "^podman volume rm (-- )?demo-data$" 1
+lpod network rm iot --json && check '.ok'
+calls_like "^podman network rm (-- )?iot$" 1
+
+test_case "settings set writes the schedule, turns the timer on and off, and changes lingering"
+SCHEDULE_DROPIN="${XDG_CONFIG_HOME}/systemd/user/podman-auto-update.timer.d/lpod-schedule.conf"
+lpod settings set --schedule "Mon..Fri 04:00" --auto-update on --json && check '.ok'
+holds "the schedule's drop-in isn't what it should be" test "$(cat "$SCHEDULE_DROPIN")" == $'[Timer]\nOnCalendar=\nOnCalendar=Mon..Fri 04:00'
+calls "systemctl --user daemon-reload" 1
+calls_like "^systemctl --user enable --now (-- )?podman-auto-update.timer$" 1
+lpod settings set --auto-update off --json && check '.ok'
+calls_like "^systemctl --user disable --now (-- )?podman-auto-update.timer$" 1
+lpod settings set --linger on --json && check '.ok'
+calls_like "^loginctl enable-linger (-- )?$(id -un)$" 1
+lpod settings set --linger off --json && check '.ok'
+calls_like "^loginctl disable-linger (-- )?$(id -un)$" 1
+
+# A wrong value changes nothing, even with a right one next to it...
+forget_calls
+rm -f "$SCHEDULE_DROPIN"
+
+for ARGS in "--rollback yes" "--schedule every-tuesday --auto-update on" "--auto-update on --schedule -1"; do
+    # shellcheck disable=SC2086 # the flags are split on purpose
+    lpod_status settings set $ARGS --json
+    exited_with 1
+done
+
+holds "a refused settings set wrote the schedule" test ! -e "$SCHEDULE_DROPIN"
+calls_like "^(systemctl|loginctl)" 0
+
+# The bash script only restarts the timer for a new schedule together with
+# --auto-update on, so a schedule on its own waits for the next restart.
+# lpod in Go restarts a running timer...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    lpod settings set --schedule daily --json && check '.ok'
+    calls "systemctl --user try-restart -- podman-auto-update.timer" 1
+    lpod settings set --schedule daily --auto-update off --json && check '.ok'
+    calls_like "try-restart" 1
+fi
 
 test_case "a Secret= name in a Quadlet is refused before it becomes an argument"
 add_quadlet evil.container "" $'[Container]\nImage=docker.io/library/alpine:3\nSecret=--all,type=env,target=TOKEN'
