@@ -13,6 +13,7 @@ import (
 	"github.com/foxws/lpod/internal/networks"
 	"github.com/foxws/lpod/internal/podman"
 	"github.com/foxws/lpod/internal/pods"
+	"github.com/foxws/lpod/internal/prune"
 	"github.com/foxws/lpod/internal/quadlet"
 	"github.com/foxws/lpod/internal/secrets"
 	"github.com/foxws/lpod/internal/volumes"
@@ -55,20 +56,42 @@ func newListings() []*cobra.Command {
 		return volumes.Sizes(ctx, client, rootful())
 	}))
 
+	volumesListing.AddCommand(newListing("prune", "Remove every volume no container uses, with its data", func(ctx context.Context, client podman.Client) (any, error) {
+		return prune.Volumes(ctx, client)
+	}))
+
+	imagesListing := newListing("images", "List the images, what uses them, and their updates", func(ctx context.Context, client podman.Client) (any, error) {
+		return images.List(ctx, client, autoupdate.CacheFile(os.Getenv))
+	})
+
+	imagesListing.AddCommand(newListing("prune", "Remove every image no container uses", func(ctx context.Context, client podman.Client) (any, error) {
+		return prune.Images(ctx, client)
+	}))
+
+	containersListing := newListing("containers", "List the containers, with their applications and use", func(ctx context.Context, client podman.Client) (any, error) {
+		return containers.List(ctx, client)
+	})
+
+	containersListing.AddCommand(newListing("prune", "Remove every stopped container", func(ctx context.Context, client podman.Client) (any, error) {
+		return prune.Containers(ctx, client)
+	}))
+
+	networksListing := newListing("networks", "List the networks, with what uses them", func(ctx context.Context, client podman.Client) (any, error) {
+		return networks.List(ctx, client, quadlet.SearchDirs(rootful()))
+	})
+
+	networksListing.AddCommand(newListing("prune", "Remove every network no container uses", func(ctx context.Context, client podman.Client) (any, error) {
+		return prune.Networks(ctx, client)
+	}))
+
 	return []*cobra.Command{
 		volumesListing,
-		newListing("images", "List the images, what uses them, and their updates", func(ctx context.Context, client podman.Client) (any, error) {
-			return images.List(ctx, client, autoupdate.CacheFile(os.Getenv))
-		}),
-		newListing("containers", "List the containers, with their applications and use", func(ctx context.Context, client podman.Client) (any, error) {
-			return containers.List(ctx, client)
-		}),
+		imagesListing,
+		containersListing,
 		newListing("pods", "List the pods, with their applications and containers", func(ctx context.Context, client podman.Client) (any, error) {
 			return pods.List(ctx, client)
 		}),
-		newListing("networks", "List the networks, with what uses them", func(ctx context.Context, client podman.Client) (any, error) {
-			return networks.List(ctx, client, quadlet.SearchDirs(rootful()))
-		}),
+		networksListing,
 		newListing("secrets", "List the secrets, without their values, with what uses them and what's missing", func(ctx context.Context, client podman.Client) (any, error) {
 			return secrets.List(ctx, client, quadlet.SearchDirs(rootful()))
 		}),

@@ -17,6 +17,8 @@ The release binaries include the Go modules in [go.mod](go.mod). Each module's l
 | Module | License |
 | --- | --- |
 | [github.com/spf13/cobra](https://github.com/spf13/cobra) | Apache-2.0 |
+| [github.com/distribution/reference](https://github.com/distribution/reference) | Apache-2.0 |
+| [github.com/opencontainers/go-digest](https://github.com/opencontainers/go-digest), which `distribution/reference` uses | Apache-2.0 |
 | [github.com/spf13/pflag](https://github.com/spf13/pflag) | BSD-3-Clause |
 | [go.podman.io/podman/v6](https://github.com/podman-container-tools/podman), only `pkg/systemd/parser` and `pkg/systemd/quadlet` | Apache-2.0 |
 | [go.podman.io/storage](https://github.com/podman-container-tools/container-libs), only `pkg/regexp` | Apache-2.0 |

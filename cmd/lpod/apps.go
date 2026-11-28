@@ -48,13 +48,16 @@ var appSubcommands = map[string]string{
 // has them.
 var listingNames = []string{"containers", "images", "volumes", "networks", "journal", "events", "settings", "pods"}
 
+// hostCommands are lpod's commands of one host resource, such as "lpod
+// volume rm NAME --json". With --json, the bash script never reads them as
+// an application, even the ones lpod doesn't answer in Go yet.
+var hostCommands = []string{"container", "image", "volume", "network", "quadlet", "proxy"}
+
 // asAppCommand returns args as the hidden application command when they're
 // "APP ACTION ... --json" with an action lpod answers in Go, and APP isn't
-// one of root's commands, or is a listing. APP is never "container".
+// one of root's commands or hostCommands, or is a listing.
 func asAppCommand(root *cobra.Command, args []string) ([]string, bool) {
-	// With --json, "container" is always "lpod container NAME ACTION", as
-	// in the bash script...
-	if len(args) < 2 || !slices.Contains(args, "--json") || args[0] == "container" {
+	if len(args) < 2 || !slices.Contains(args, "--json") || slices.Contains(hostCommands, args[0]) {
 		return args, false
 	}
 
