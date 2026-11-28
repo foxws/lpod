@@ -22,6 +22,9 @@ type Client struct {
 	// Binary is the podman to run, LPOD_PODMAN_BINARY or else "podman".
 	Binary string
 	Run    runner.Func
+	// Combined runs the commands whose stdout and stderr are read
+	// together, such as "podman logs". It's Run when it's nil.
+	Combined runner.Func
 }
 
 // New returns a Client for the podman that getenv names in
@@ -32,7 +35,7 @@ func New(getenv func(string) string, run runner.Func) Client {
 		binary = "podman"
 	}
 
-	return Client{Binary: binary, Run: run}
+	return Client{Binary: binary, Run: run, Combined: runner.Combined}
 }
 
 // Info is the part of "podman info" lpod reads.
@@ -82,8 +85,13 @@ type Mount struct {
 	Type string `json:"Type"`
 	// Name is the volume's, and Source the folder or the volume's
 	// mountpoint on the host.
-	Name   string `json:"Name"`
-	Source string `json:"Source"`
+	Name        string `json:"Name"`
+	Source      string `json:"Source"`
+	Destination string `json:"Destination"`
+	// RW is false for a read-only mount, and Options has "Z" or "z" for
+	// one SELinux relabels.
+	RW      bool     `json:"RW"`
+	Options []string `json:"Options"`
 }
 
 // Inspected is the part of "podman container inspect" lpod reads.
@@ -91,6 +99,50 @@ type Inspected struct {
 	ID     string  `json:"Id"`
 	Name   string  `json:"Name"`
 	Mounts []Mount `json:"Mounts"`
+	// Created is a time such as "2026-11-17T10:00:00.123456789Z".
+	Created string `json:"Created"`
+	// ImageDigest is the digest of the image the container runs.
+	ImageDigest string `json:"ImageDigest"`
+	// RestartCount counts the restarts of Podman's own restart policy,
+	// which a container systemd runs doesn't use.
+	RestartCount int `json:"RestartCount"`
+	Config       struct {
+		User   string            `json:"User"`
+		Labels map[string]string `json:"Labels"`
+		// Env has the image's variables too, such as PATH.
+		Env         []string     `json:"Env"`
+		Healthcheck *Healthcheck `json:"Healthcheck"`
+	} `json:"Config"`
+	HostConfig struct {
+		// Memory is the limit in bytes, or 0 for none.
+		Memory        int64 `json:"Memory"`
+		RestartPolicy struct {
+			Name string `json:"Name"`
+		} `json:"RestartPolicy"`
+	} `json:"HostConfig"`
+	State struct {
+		Health *struct {
+			Log []struct {
+				// End is when the check finished, such as
+				// "2026-11-15T12:21:55.123456789+01:00".
+				End string `json:"End"`
+			} `json:"Log"`
+		} `json:"Health"`
+	} `json:"State"`
+	NetworkSettings struct {
+		Networks map[string]struct {
+			IPAddress string `json:"IPAddress"`
+		} `json:"Networks"`
+	} `json:"NetworkSettings"`
+}
+
+// Healthcheck is a container's health check.
+type Healthcheck struct {
+	// Test is the command, after "CMD" or "CMD-SHELL", or ["NONE"] for a
+	// check that's turned off.
+	Test []string `json:"Test"`
+	// Interval is in nanoseconds.
+	Interval int64 `json:"Interval"`
 }
 
 // Volume is a volume in "podman volume inspect --all".
@@ -160,13 +212,26 @@ func (p Pod) Unit() string {
 	return p.Labels["PODMAN_SYSTEMD_UNIT"]
 }
 
-// Stat is the CPU and memory a running container uses, from "podman stats".
+// Stat is what a running container uses, from "podman stats". The bytes
+// read and written are totals since the container started.
 type Stat struct {
 	Name string `json:"Name"`
 	// CPU is a percentage of one core.
 	CPU float64 `json:"CPU"`
-	// MemUsage is in bytes.
+	// MemUsage and MemLimit are in bytes.
 	MemUsage uint64 `json:"MemUsage"`
+	MemLimit uint64 `json:"MemLimit"`
+	// Network is by interface, and nil for a container without a network.
+	Network     map[string]NetworkStat `json:"Network"`
+	BlockInput  uint64                 `json:"BlockInput"`
+	BlockOutput uint64                 `json:"BlockOutput"`
+	PIDs        uint64                 `json:"PIDs"`
+}
+
+// NetworkStat is the bytes an interface received and sent.
+type NetworkStat struct {
+	RxBytes uint64 `json:"RxBytes"`
+	TxBytes uint64 `json:"TxBytes"`
 }
 
 // Unit is the systemd unit Quadlet runs the container with, or "".
@@ -294,7 +359,38 @@ func (c Client) Pods(ctx context.Context) ([]Pod, error) {
 // since it reads each container's cgroup, so only call it where the CPU or
 // memory is shown.
 func (c Client) Stats(ctx context.Context) ([]Stat, error) {
-	out, err := c.Run(ctx, c.Binary, "stats", "--no-stream", "--format", "{{json .}}")
+	return c.stats(ctx, "stats", "--no-stream", "--format", "{{json .}}")
+}
+
+// StatsOf runs "podman stats" once, for the running container name only.
+func (c Client) StatsOf(ctx context.Context, name string) (Stat, error) {
+	stats, err := c.stats(ctx, "stats", "--no-stream", "--format", "{{json .}}", "--", name)
+	if err != nil {
+		return Stat{}, err
+	}
+
+	if len(stats) != 1 {
+		return Stat{}, fmt.Errorf("podman stats printed %d containers for %s", len(stats), name)
+	}
+
+	return stats[0], nil
+}
+
+// Logs runs "podman logs" for the container name: its last lines, from
+// stdout and stderr in the order it printed them, each after the time it
+// printed it, such as "2026-11-18T11:06:40.123456789+01:00 Started".
+func (c Client) Logs(ctx context.Context, name string, lines int) ([]byte, error) {
+	run := c.Combined
+	if run == nil {
+		run = c.Run
+	}
+
+	return run(ctx, c.Binary, "logs", "--timestamps", "--tail", strconv.Itoa(lines), "--", name)
+}
+
+// stats runs "podman stats" with args, and reads what it prints.
+func (c Client) stats(ctx context.Context, args ...string) ([]Stat, error) {
+	out, err := c.Run(ctx, c.Binary, args...)
 	if err != nil {
 		return nil, err
 	}

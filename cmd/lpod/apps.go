@@ -41,9 +41,11 @@ var listingNames = []string{"containers", "images", "volumes", "networks", "jour
 
 // asAppCommand returns args as the hidden application command when they're
 // "APP ACTION ... --json" with an action lpod answers in Go, and APP isn't
-// one of root's commands, or is a listing.
+// one of root's commands, or is a listing. APP is never "container".
 func asAppCommand(root *cobra.Command, args []string) ([]string, bool) {
-	if len(args) < 2 || !slices.Contains(args, "--json") {
+	// With --json, "container" is always "lpod container NAME ACTION", as
+	// in the bash script...
+	if len(args) < 2 || !slices.Contains(args, "--json") || args[0] == "container" {
 		return args, false
 	}
 

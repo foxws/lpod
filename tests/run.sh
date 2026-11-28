@@ -336,11 +336,104 @@ calls "$PODMAN_STATS" 0
 test_case "container NAME inspect shows stats, and its actions don't"
 lpod container demo-app inspect --json
 check '.container | .cpu == 2.5 and .quadlet == "demo-app.container" and .restarts == 0 and .auto_update == "registry"'
+check '.container | .memory_limit == 1073741824 and .user == "1000:1000" and .health_check.command == "curl -f http://localhost:8080/up" and .health_check.interval == "30s"'
+check '.container.mounts == [
+    {"type": "volume", "source": "demo-data", "destination": "/data", "mode": "rw"},
+    {"type": "bind", "source": "/srv/media", "destination": "/media", "mode": "ro,Z"}
+]'
+check '.container.networks == [{"name": "demo", "ip": "10.89.0.4"}]'
+keeps_contract container-inspect '.container'
 calls "$QUADLET_LIST" 1
-calls "$PODMAN_STATS" 1
+
+# The bash script samples every container for one container's CPU and
+# memory...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    calls "systemctl --user show --property=Id,NRestarts --timestamp=unix -- demo-app.service" 1
+    calls "podman stats --no-stream --format {{json .}} -- demo-app" 1
+    calls "$PODMAN_STATS" 0
+else
+    calls "$PODMAN_STATS" 1
+fi
+
 forget_calls
 lpod container demo-valkey restart --json
 calls "$PODMAN_STATS" 0
+
+test_case "container NAME inspect reads the Quadlet's environment, secrets and restart policy"
+mkdir -p "${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
+printf '%s\n' '[Container]' 'Environment=TZ=Europe/Amsterdam' 'Secret=demo-key,type=env,target=APP_KEY' 'Secret=demo-cert' \
+    '[Service]' 'Restart=on-failure' > "${LPOD_TEST_HOST}/quadlets/demo-app.container.d/lpod-test.conf"
+lpod container demo-app inspect --json
+check '.container.secrets == [{"name": "demo-key", "type": "env", "target": "APP_KEY"}, {"name": "demo-cert", "type": "mount", "target": "demo-cert"}]'
+check '.container.environment | any(.[]; . == {"name": "TZ", "value": "Europe/Amsterdam"})'
+check '.container.restart_policy == "on-failure"'
+
+# A container outside Quadlet shows its own environment, without the usual
+# variables...
+lpod container scratch inspect --json
+check '.container | .quadlet == null and .environment == [] and .cpu == null and .restart_policy == null'
+
+# lpod in Go reads drop-ins, which the bash script doesn't, and splits
+# Environment= as Quadlet does. It doesn't sample a container that doesn't
+# run...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    printf '%s\n' '[Container]' 'Environment="GREETING=hello world" TZ=UTC' > "${LPOD_TEST_HOST}/quadlets/demo-app.container.d/lpod-test.conf"
+    lpod container demo-app inspect --json
+    check '.container | .environment == [{"name": "GREETING", "value": "hello world"}, {"name": "TZ", "value": "UTC"}] and .restart_policy == "no"'
+    check '.container.health_check.last_check == "2026-11-26T10:00:01+00:00"'
+    forget_calls
+    lpod container 444444444444 inspect --json
+    check '.container.name == "scratch"'
+    calls_like "^podman stats" 0
+    calls_like "^systemctl" 0
+fi
+
+test_case "container NAME logs reads the unit's journal, or Podman's logs outside Quadlet"
+lpod container systemd-glance logs --json
+check '.entries[0] | .unit == "glance" and .priority == 3'
+keeps_contract journal '.entries[0]'
+calls_like "^journalctl --user --unit[ =]glance.service --lines=200 --output=json --no-pager$" 1
+lpod container demo-app logs --lines 5 --json
+calls_like "^journalctl --user --unit[ =]demo-app.service --lines=5 --output=json --no-pager$" 1
+lpod container scratch logs --json
+check '[.entries[0:2][].message] == ["Listening on :80", "warning: no config"]'
+check '[.entries[].unit] | unique == ["scratch"]'
+calls_like "^journalctl .*scratch" 0
+lpod_status container demo-app logs --lines 0 --json
+exited_with 1
+said "--lines takes a number from 1 to 99999."
+lpod_status container ghost logs --json
+exited_with 1
+said "No container named ghost."
+
+# The bash script keeps Podman's offset in the times, and reads the first
+# word of a line without a time as one...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    forget_calls
+    lpod container scratch logs --json
+    check '[.entries[].time] == ["2026-11-18T11:06:40+00:00", "2026-11-18T11:06:41+00:00", null]'
+    check '.entries[2].message == "a line without a time"'
+    calls "podman logs --timestamps --tail 200 -- 4444444444444444444444444444444444444444444444444444444444444444" 1
+    calls_like "^podman stats" 0
+fi
+
+test_case "container NAME stats samples one running container"
+lpod container demo-app stats --json
+check '.stats | .cpu == 2.5 and .memory == 300000000 and (.sampled_at | test("^[0-9-]+T[0-9:]+\\+00:00$"))'
+keeps_contract container-stats '.stats'
+lpod_status container systemd-glance stats --json
+exited_with 1
+said "systemd-glance isn't running, so it has no stats."
+lpod_status container ghost stats --json
+exited_with 1
+said "No container named ghost."
+
+# The bash script runs podman stats for a container that doesn't run, and
+# passes it the name as it was given...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    calls "podman stats --no-stream --format {{json .}} -- demo-app" 1
+    calls_like "^podman stats" 1
+fi
 
 test_case "apps"
 lpod apps --json
@@ -369,7 +462,14 @@ check 'first(.containers[] | select(.name == "systemd-glance")).started_at == nu
 check 'first(.containers[] | select(.name == "scratch")) | .started_at == null and .pod == "scratch-pod"'
 check '[.containers[].name] | index("5555-infra") == null'
 lpod container demo-app inspect --json
-check '.container.created_at == "2026-11-26T10:00:00Z"'
+
+# lpod in Go writes every time in UTC, as the contract's other times...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    check '.container.created_at == "2026-11-26T10:00:00+00:00"'
+else
+    check '.container.created_at == "2026-11-26T10:00:00Z"'
+fi
+
 lpod container scratch inspect --json
 check '.container.created_at == null'
 lpod apps --json
