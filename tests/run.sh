@@ -870,12 +870,24 @@ printf '[Network]\n' > "${INSTALLED}/demo.network"
 lpod quadlet check --stdin --json <<< '{"files": [{"name": "hello.container", "content": "[Container]\nImage=docker.io/library/hello-world\nNetwork=demo.network\n"}]}'
 check '.valid and .units == ["hello.service"]'
 lpod quadlet check --stdin --json <<< '{"files": [{"name": "hello.container", "content": "[Container]\nImage=docker.io/library/hello-world\nNetwork=gone.network\n"}]}'
-check '.valid == false and .errors == ["hello.container: requested Quadlet gone.network was not found"]'
+check '.valid == false and .errors == ["converting \"hello.container\": requested Quadlet unit gone.network was not found"]'
 
 test_case "quadlet check reports the generator's errors about the files, without the lines that load them"
 lpod quadlet check --stdin --json <<< '{"files": [{"name": "hello.container", "content": "[Container]\nImagee=docker.io/library/hello-world\n"}]}'
-check '. == {"contract": 1, "valid": false, "errors": ["hello.container: unsupported key '"'"'Imagee'"'"' in group '"'"'Container'"'"'"], "units": []}'
+check '. == {"contract": 1, "valid": false, "errors": ["converting \"hello.container\": unsupported key '"'"'Imagee'"'"' in group '"'"'Container'"'"'"], "units": []}'
 keeps_contract quadlet-check-invalid '.'
+
+# The bash script counts an installed Quadlet's unit as the files' when its
+# name starts with a file's base name, and an error about it when it contains
+# a file's name. lpod in Go goes by the unit's SourcePath= and the file's
+# name in quotes...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    mkdir -p "$INSTALLED"
+    printf '[Container]\nImage=docker.io/library/hello-world\n' > "${INSTALLED}/hello-world.container"
+    printf '[Container]\nImagee=docker.io/library/broken\n' > "${INSTALLED}/xhello.container"
+    lpod quadlet check --stdin --json <<< '{"files": [{"name": "hello.container", "content": "[Container]\nImage=docker.io/library/hello-world\n"}]}'
+    check '. == {"contract": 1, "valid": true, "errors": [], "units": ["hello.service"]}'
+fi
 
 test_case "quadlet check and install refuse a file name that isn't a plain Quadlet's, before writing anything"
 
@@ -898,7 +910,7 @@ lpod quadlet install hello --stdin --json < <(jq -n '{files: [
     {name: "hello.container", content: "[Container]\nImage=docker.io/library/hello-world\nExec=sh -c '"'"'echo \"$HOME\" $(id)'"'"'"},
     {name: "hello.env", content: "GREETING=hi\n"}
 ]}') && check '.ok'
-calls_like "^podman quadlet install --application=hello --replace=false /.+/hello$" 1
+calls_like "^podman quadlet install --application=hello --replace=false (-- )?/.+/hello$" 1
 holds "hello.container changed on its way" cmp -s <(printf '%s' "[Container]
 Image=docker.io/library/hello-world
 Exec=sh -c 'echo \"\$HOME\" \$(id)'") "${LPOD_TEST_HOST}/quadlets/hello.container"
@@ -910,7 +922,7 @@ lpod quadlet install hello --start --stdin --json < <(jq '.files += [
     {name: "hello.network", content: "[Network]\n"},
     {name: "hello.image", content: "[Image]\nImage=docker.io/library/hello-world\n"}
 ]' <<< "$HELLO") && check '.ok'
-STARTED="$(sed -n 's/^systemctl --user --no-block start //p' "$LPOD_TEST_LOG" | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')"
+STARTED="$(sed -n 's/^systemctl --user --no-block start \(-- \)\{0,1\}//p' "$LPOD_TEST_LOG" | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ')"
 holds "started ${STARTED:-nothing}" test "$STARTED" == "hello-data-volume.service hello-network.service hello.service "
 
 test_case "quadlet install only replaces an application's files with --replace"

@@ -357,6 +357,19 @@ type Prune struct {
 	Reclaimed *int64 `json:"reclaimed"`
 }
 
+// QuadletCheck is what "lpod quadlet check --stdin --json" prints
+// (quadlet-check.json, quadlet-check-invalid.json).
+type QuadletCheck struct {
+	Contract int `json:"contract"`
+	// Valid says the generator had nothing to say about the files.
+	Valid bool `json:"valid"`
+	// Errors are what the generator said about the files, without its
+	// "quadlet-generator[PID]: " prefix.
+	Errors []string `json:"errors"`
+	// Units are the services the files generate, such as "hello.service".
+	Units []string `json:"units"`
+}
+
 // Pods is what "lpod pods --json" prints (pods.json).
 type Pods struct {
 	Contract int   `json:"contract"`
