@@ -3815,8 +3815,11 @@ function cmd_container_json {
                 "${LPOD_PODMAN_BINARY:-podman}" exec "${EXEC_ARGS[@]}" "$NAME" "$@" > "$OUT" 2> "$ERR" < /dev/null || CODE=$?
             fi
 
-            # 125 is Podman's own error, such as an unknown user, not the command's...
-            if [ "$CODE" -eq 125 ]; then
+            # 125 is Podman's own error, such as a bad argument, not the
+            # command's. An error once the exec session is set up, such as an
+            # unknown user, is -1, so 255, which a command can exit with too:
+            # then Podman's "Error: " line ends stderr...
+            if [ "$CODE" -eq 125 ] || { [ "$CODE" -eq 255 ] && tail -n 1 "$ERR" | grep -q '^Error: '; }; then
                 cat "$ERR" >&2
                 rm -f "$OUT" "$ERR"
 

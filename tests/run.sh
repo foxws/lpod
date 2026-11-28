@@ -731,6 +731,11 @@ exited_with 1
 said "unable to find user ghost"
 holds "a failed exec printed JSON" test -z "$OUTPUT"
 
+# A command that exits with 255 is the command's, unless Podman's "Error: "
+# line ends its stderr...
+lpod container demo-app exec --json -- sh -c 'echo "Error: not podman" >&2; echo done >&2; exit 255'
+check '.exit_code == 255 and .stderr == "Error: not podman\ndone\n"'
+
 test_case "container NAME exec only passes stdin on with --stdin"
 lpod container demo-app exec --stdin --json -- cat < <(printf 'p4ss')
 check '.stdout == "p4ss"'

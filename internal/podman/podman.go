@@ -548,9 +548,27 @@ type Exec struct {
 	Interactive bool
 }
 
-// ExecError is the exit code podman exec gives its own errors, such as an
-// unknown user, rather than the command's.
+// ExecError is the exit code podman exec gives its own errors before the
+// exec session exists, such as a bad argument, rather than the command's.
 const ExecError = 125
+
+// ExecSessionError is the exit code, -1, that podman exec gives its errors
+// once the exec session is set up but before the command starts, such as an
+// unknown user. A command can exit with 255 too, so it's Podman's only when
+// Podman's "Error: " line ends stderr (see IsExecError).
+const ExecSessionError = 255
+
+// IsExecError says whether podman exec's exit code and the stderr it ended
+// with are Podman's own error, rather than the command's.
+func IsExecError(code int, stderr string) bool {
+	if code == ExecError {
+		return true
+	}
+
+	lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n")
+
+	return code == ExecSessionError && strings.HasPrefix(lines[len(lines)-1], "Error: ")
+}
 
 // Exec runs e in its container, with stdin when e is interactive, and
 // writes its output to stdout and stderr. It returns the exit code, which

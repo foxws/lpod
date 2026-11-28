@@ -82,7 +82,7 @@ func Exec(ctx context.Context, client podman.Client, name string, command []stri
 		return contract.ContainerExec{}, err
 	}
 
-	if code == podman.ExecError {
+	if podman.IsExecError(code, stderr.String()) {
 		return contract.ContainerExec{}, errors.New(strings.TrimSpace(stderr.String()))
 	}
 

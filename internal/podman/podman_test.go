@@ -371,6 +371,28 @@ func TestPrune(t *testing.T) {
 	}
 }
 
+func TestIsExecError(t *testing.T) {
+	cases := []struct {
+		code   int
+		stderr string
+		want   bool
+	}{
+		{125, "", true},
+		{255, "Error: unable to find user ghost: no matching entries in passwd file\n", true},
+		{255, "warning: x\nError: workdir \"/nope\" does not exist\n", true},
+		{255, "ssh: connect to host db port 22: Connection refused\n", false},
+		{255, "Error: in the middle\nthen the command went on\n", false},
+		{1, "Error: the command's own\n", false},
+		{0, "", false},
+	}
+
+	for _, c := range cases {
+		if got := IsExecError(c.code, c.stderr); got != c.want {
+			t.Errorf("IsExecError(%d, %q) = %v, want %v", c.code, c.stderr, got, c.want)
+		}
+	}
+}
+
 func TestAct(t *testing.T) {
 	client := Client{Binary: "podman", Run: answer("podman restart -- scratch", "scratch\n")}
 

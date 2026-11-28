@@ -93,10 +93,25 @@ func TestExecKeepsTheEndOfTheOutput(t *testing.T) {
 
 func TestExecFailsOnPodmansOwnError(t *testing.T) {
 	var call, stdin string
-	client := streaming(&call, &stdin, "", "Error: unable to find user ghost: no matching entries in passwd file\n", podman.ExecError)
 
-	if _, err := Exec(context.Background(), client, "demo-app", []string{"true"}, ExecOptions{User: "ghost"}, nil); err == nil || err.Error() != "Error: unable to find user ghost: no matching entries in passwd file" {
-		t.Errorf("got %v", err)
+	// Podman 6.2 exits with -1 for an unknown user, after setting up the
+	// exec session...
+	for _, code := range []int{podman.ExecError, podman.ExecSessionError} {
+		client := streaming(&call, &stdin, "", "Error: unable to find user ghost: no matching entries in passwd file\n", code)
+
+		if _, err := Exec(context.Background(), client, "demo-app", []string{"true"}, ExecOptions{User: "ghost"}, nil); err == nil || err.Error() != "Error: unable to find user ghost: no matching entries in passwd file" {
+			t.Errorf("%d: got %v", code, err)
+		}
+	}
+}
+
+func TestExecReportsACommandThatExitsWith255(t *testing.T) {
+	var call, stdin string
+	client := streaming(&call, &stdin, "", "ssh: connect to host db port 22: Connection refused\n", podman.ExecSessionError)
+
+	payload, err := Exec(context.Background(), client, "demo-app", []string{"ssh", "db"}, ExecOptions{}, nil)
+	if err != nil || payload.ExitCode != 255 {
+		t.Errorf("got %+v and %v, want the command's exit code", payload, err)
 	}
 }
 
