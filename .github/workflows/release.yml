@@ -57,14 +57,25 @@ jobs:
             dist/lpod-linux-arm64
             dist/install.sh
 
+      # A tag with a "-", such as v4.3.0-rc.1, is a pre-release: it's never
+      # the latest release, so "lpod self-update" and the installer's
+      # releases/latest stay on the last release, and only
+      # "lpod self-update v4.3.0-rc.1" installs it.
       - name: Create or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          PRERELEASE=()
+
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            PRERELEASE=(--prerelease --latest=false)
+          fi
+
           if gh release view "${GITHUB_REF_NAME}" &>/dev/null; then
             gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
           else
             gh release create "${GITHUB_REF_NAME}" dist/* \
               --title "${GITHUB_REF_NAME}" \
-              --generate-notes
+              --generate-notes \
+              "${PRERELEASE[@]}"
           fi

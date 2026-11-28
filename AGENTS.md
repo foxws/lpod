@@ -83,5 +83,6 @@ Pods passes values from users, Git repositories and Quadlet files to lpod. Treat
 - A PR description says what changes. When there are behaviour changes, it lists them under "Behavior changes, for the release notes". It ends with "Checked": what ran, and what didn't. PRs are squash-merged.
 - **Release:**
   - Tag `vX.Y.Z` on `main`. `release.yml` puts the version in `bin/lpod` and builds `lpod-linux-amd64` and `lpod-linux-arm64`. It attaches those, `lpod` (the bash script), `install.sh` and `SHA256SUMS`, with build provenance, and generates the notes.
+  - A tag with a `-`, such as `v4.3.0-rc.1`, is a pre-release: it's never the latest release, so `lpod self-update` and the installer stay on the last release, and `lpod self-update v4.3.0-rc.1` installs it to try it. Pods accepts its version, and only offers it once `PODS_LPOD_VERSION` names it.
   - Above the generated notes, add a short header: who should update, and what changes for them ("Before you update").
   - Then bump `PODS_LPOD_VERSION` and `LPOD_REF` in Pods.
