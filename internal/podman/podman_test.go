@@ -268,3 +268,37 @@ func TestVolumesAndNetworks(t *testing.T) {
 		t.Errorf("got %+v and %v", networks, err)
 	}
 }
+
+func TestStatsOf(t *testing.T) {
+	client := Client{Binary: "podman", Run: answer("podman stats --no-stream --format {{json .}} -- demo-app",
+		`{"Name": "demo-app", "CPU": 6.21, "MemUsage": 100, "MemLimit": 200, "Network": {"eth0": {"RxBytes": 10, "TxBytes": 1}}, "BlockInput": 3, "BlockOutput": 4, "PIDs": 42}`)}
+
+	stat, err := client.StatsOf(context.Background(), "demo-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if stat.CPU != 6.21 || stat.MemLimit != 200 || stat.Network["eth0"].RxBytes != 10 || stat.BlockOutput != 4 || stat.PIDs != 42 {
+		t.Errorf("got %+v", stat)
+	}
+
+	if _, err := (Client{Binary: "podman", Run: answer("podman stats --no-stream --format {{json .}} -- demo-app", "")}).StatsOf(context.Background(), "demo-app"); err == nil {
+		t.Error("got no error for no stats")
+	}
+}
+
+func TestLogsRunsCombined(t *testing.T) {
+	want := "podman logs --timestamps --tail 5 -- abc"
+	client := Client{Binary: "podman", Run: answer("never", ""), Combined: answer(want, "out\nerr\n")}
+
+	if out, err := client.Logs(context.Background(), "abc", 5); err != nil || string(out) != "out\nerr\n" {
+		t.Errorf("got %q, %v", out, err)
+	}
+
+	// Without Combined, as in tests, it's Run...
+	client = Client{Binary: "podman", Run: answer(want, "out\n")}
+
+	if out, err := client.Logs(context.Background(), "abc", 5); err != nil || string(out) != "out\n" {
+		t.Errorf("got %q, %v", out, err)
+	}
+}

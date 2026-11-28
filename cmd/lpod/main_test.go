@@ -107,6 +107,7 @@ func TestAsAppCommand(t *testing.T) {
 		{[]string{"host", "status", "--json"}, nil},
 		{[]string{"auto-update", "status", "--json"}, nil},
 		{[]string{"status", "--json"}, nil},
+		{[]string{"container", "logs", "--json"}, nil},
 	}
 
 	for _, c := range cases {
@@ -125,5 +126,30 @@ func TestRunRefusesArgumentsHostDoesntTake(t *testing.T) {
 
 	if !ported || code != 1 || !strings.Contains(stderr.String(), "unknown command") {
 		t.Errorf("got ported %v, code %d and %q, want an error", ported, code, stderr.String())
+	}
+}
+
+func TestAsContainerCommand(t *testing.T) {
+	cases := []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"container", "demo-app", "inspect", "--json"}, []string{"_container", "inspect", "--json", "--", "demo-app"}},
+		{[]string{"container", "demo-app", "logs", "--lines", "5", "--json"}, []string{"_container", "logs", "--lines", "5", "--json", "--", "demo-app"}},
+		{[]string{"container", "-rf", "stats", "--json"}, []string{"_container", "stats", "--json", "--", "-rf"}},
+		{[]string{"container", "demo-app", "inspect"}, nil},
+		{[]string{"container", "demo-app", "restart", "--json"}, nil},
+		{[]string{"container", "demo-app", "exec", "--json", "--", "true"}, nil},
+		{[]string{"container", "demo-app", "logs", "--json", "--", "x"}, nil},
+		{[]string{"containers", "demo-app", "inspect", "--json"}, nil},
+		{[]string{"container", "inspect", "--json"}, nil},
+	}
+
+	for _, c := range cases {
+		got, ok := asContainerCommand(c.args)
+
+		if ok != (c.want != nil) || (ok && strings.Join(got, " ") != strings.Join(c.want, " ")) {
+			t.Errorf("asContainerCommand(%q) = %q, %v, want %q", c.args, got, ok, c.want)
+		}
 	}
 }

@@ -117,6 +117,29 @@ case "$*" in
     "pod ps --format json") cat "$HOST/pods.json" ;;
     "images --all --format json"|"images --format json") cat "$HOST/images.json" ;;
     "stats --no-stream --format {{json .}}") cat "$HOST/stats.jsonl" ;;
+    # One container's stats, which only a running one has...
+    "stats --no-stream --format {{json .}} "*)
+        if ! jq -ce --arg name "${*: -1}" 'select(.Name == $name)' "$HOST/stats.jsonl"; then
+            echo "Error: no container with name or ID \"${*: -1}\" found: no such container" >&2
+
+            exit 125
+        fi
+        ;;
+    # A container outside Quadlet logs to Podman, on stdout and stderr, which
+    # LPOD_TEST_HOST/logs-ID has as the lines and where they go...
+    "logs --timestamps --tail "*)
+        ID="$(jq -r --arg wanted "${*: -1}" 'first(.[] | select(.Id == $wanted or .Names[0] == $wanted) | .Id) // empty' "$HOST/ps.json")"
+
+        if [ ! -f "$HOST/logs-${ID}" ]; then
+            echo "Error: no container with name or ID \"${*: -1}\" found: no such container" >&2
+
+            exit 125
+        fi
+
+        while IFS=$'\t' read -r STREAM LINE; do
+            if [ "$STREAM" == "stderr" ]; then echo "$LINE" >&2; else echo "$LINE"; fi
+        done < <(tail -n "$4" "$HOST/logs-${ID}")
+        ;;
     "auto-update --dry-run --format json") cat "$HOST/auto-update.json" ;;
     "volume inspect --all") cat "$HOST/volumes.json" ;;
     "network ls --format json") cat "$HOST/networks.json" ;;

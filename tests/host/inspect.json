@@ -6,29 +6,67 @@
     "Created": "2026-11-26T10:00:00.123Z",
     "RestartCount": 0,
     "Config": {
-      "User": "",
+      "User": "1000:1000",
       "Labels": {
         "io.containers.autoupdate": "registry",
         "PODMAN_SYSTEMD_UNIT": "demo-app.service"
+      },
+      "Env": [
+        "PATH=/usr/local/bin:/usr/bin",
+        "HOSTNAME=demo-app",
+        "APP_ENV=production"
+      ],
+      "Healthcheck": {
+        "Test": [
+          "CMD-SHELL",
+          "curl -f http://localhost:8080/up"
+        ],
+        "Interval": 30000000000
       }
     },
     "HostConfig": {
-      "Memory": 0
+      "Memory": 1073741824
     },
     "Mounts": [
       {
         "Type": "volume",
         "Name": "demo-data",
-        "Source": "/volumes/demo-data/_data"
+        "Source": "/volumes/demo-data/_data",
+        "Destination": "/data",
+        "RW": true,
+        "Options": [
+          "rbind"
+        ]
       },
       {
         "Type": "bind",
-        "Source": "/srv/media"
+        "Source": "/srv/media",
+        "Destination": "/media",
+        "RW": false,
+        "Options": [
+          "rbind",
+          "Z"
+        ]
       }
     ],
     "NetworkSettings": {
       "Networks": {
-        "demo": {}
+        "demo": {
+          "IPAddress": "10.89.0.4"
+        }
+      }
+    },
+    "ImageDigest": "sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+    "State": {
+      "Health": {
+        "Status": "healthy",
+        "Log": [
+          {
+            "Start": "2026-11-26T11:00:00.5+01:00",
+            "End": "2026-11-26T11:00:01.25+01:00",
+            "ExitCode": 0
+          }
+        ]
       }
     }
   },

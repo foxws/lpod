@@ -28,8 +28,11 @@ func main() {
 // run runs args when lpod implements them in Go, and says whether it did.
 // It returns the exit code, which is 1 when the command failed.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int, ported bool) {
-	// "lpod APP ACTION --json" runs as a hidden command...
-	if translated, ok := asAppCommand(newRoot(io.Discard), args); ok {
+	// "lpod container NAME ACTION --json" and "lpod APP ACTION --json" run
+	// as hidden commands...
+	if translated, ok := asContainerCommand(args); ok {
+		args = translated
+	} else if translated, ok := asAppCommand(newRoot(io.Discard), args); ok {
 		args = translated
 	}
 

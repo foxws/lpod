@@ -1,0 +1,3 @@
+stdout	2026-11-18T12:06:40.123456789+01:00 Listening on :80
+stderr	2026-11-18T12:06:41.5+01:00 warning: no config
+stdout	a line without a time

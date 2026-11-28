@@ -31,6 +31,25 @@ func Exec(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
+// Combined runs the command on the host like Exec, and returns what it
+// printed on stdout and stderr together, in the order it printed them, as
+// a terminal shows it. A container's logs are on both.
+func Combined(ctx context.Context, name string, args ...string) ([]byte, error) {
+	var out bytes.Buffer
+
+	// With the same writer for both, os/exec copies them in one goroutine,
+	// so the lines stay in order...
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+
+	if err := cmd.Run(); err != nil {
+		return out.Bytes(), failure(name, args, out.String(), err)
+	}
+
+	return out.Bytes(), nil
+}
+
 // failure describes a command that failed, with the last line it printed on
 // stderr, which usually says why.
 func failure(name string, args []string, stderr string, err error) error {

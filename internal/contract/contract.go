@@ -157,6 +157,107 @@ type Container struct {
 	StartedAt Time     `json:"started_at"`
 }
 
+// ContainerInspect is what "lpod container NAME inspect --json" prints
+// (container-inspect.json).
+type ContainerInspect struct {
+	Contract  int             `json:"contract"`
+	Container ContainerDetail `json:"container"`
+}
+
+// ContainerDetail is a container as "lpod containers" lists it, and what
+// "podman container inspect" and its Quadlet say about it. Go writes the
+// embedded Container's keys as its own, as a merge would.
+type ContainerDetail struct {
+	Container
+	CreatedAt Time `json:"created_at"`
+	// MemoryLimit is in bytes, or null for none.
+	MemoryLimit *int64 `json:"memory_limit"`
+	// RestartPolicy is the Quadlet's Restart=, "no" when it has none, or
+	// Podman's own for a container Quadlet doesn't run.
+	RestartPolicy *string `json:"restart_policy"`
+	// Restarts counts systemd's restarts of the unit, or Podman's of a
+	// container Quadlet doesn't run.
+	Restarts   int     `json:"restarts"`
+	User       *string `json:"user"`
+	AutoUpdate *string `json:"auto_update"`
+	Digest     *string `json:"digest"`
+	// HealthCheck is null without a health check.
+	HealthCheck *HealthCheck       `json:"health_check"`
+	Mounts      []ContainerMount   `json:"mounts"`
+	Networks    []ContainerNetwork `json:"networks"`
+	Secrets     []ContainerSecret  `json:"secrets"`
+	// Environment is the Quadlet's Environment=, or for a container
+	// Quadlet doesn't run, its own, without the usual ones such as PATH.
+	Environment []EnvironmentVariable `json:"environment"`
+}
+
+// HealthCheck is a container's health check.
+type HealthCheck struct {
+	Command string `json:"command"`
+	// Interval is such as "30s", or null for Podman's default.
+	Interval  *string `json:"interval"`
+	LastCheck Time    `json:"last_check"`
+}
+
+// ContainerMount is a volume or a folder of the host mounted into a
+// container.
+type ContainerMount struct {
+	// Type is "volume" or "bind".
+	Type string `json:"type"`
+	// Source is the volume's name, or the folder.
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+	// Mode is "rw" or "ro", with ",Z" or ",z" when SELinux relabels it.
+	Mode string `json:"mode"`
+}
+
+// ContainerNetwork is a network a container is attached to, with its
+// address there.
+type ContainerNetwork struct {
+	Name string  `json:"name"`
+	IP   *string `json:"ip"`
+}
+
+// ContainerSecret is a secret a container's Quadlet gives it.
+type ContainerSecret struct {
+	Name string `json:"name"`
+	// Type is "mount" or "env".
+	Type string `json:"type"`
+	// Target is the file or the variable, which is the name by default.
+	Target string `json:"target"`
+}
+
+// EnvironmentVariable is a variable of a container's environment.
+type EnvironmentVariable struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// ContainerStats is what "lpod container NAME stats --json" prints
+// (container-stats.json).
+type ContainerStats struct {
+	Contract int            `json:"contract"`
+	Stats    ContainerUsage `json:"stats"`
+}
+
+// ContainerUsage is what a running container uses. The bytes are totals
+// since it started, so a tool works out the rates from two samples and
+// their SampledAt.
+type ContainerUsage struct {
+	// CPU is a percentage of one core.
+	CPU float64 `json:"cpu"`
+	// Memory and MemoryLimit are in bytes.
+	Memory      uint64 `json:"memory"`
+	MemoryLimit uint64 `json:"memory_limit"`
+	// NetIn and NetOut are null for a container without a network.
+	NetIn     *uint64 `json:"net_in"`
+	NetOut    *uint64 `json:"net_out"`
+	BlockIn   uint64  `json:"block_in"`
+	BlockOut  uint64  `json:"block_out"`
+	PIDs      uint64  `json:"pids"`
+	SampledAt Time    `json:"sampled_at"`
+}
+
 // Pods is what "lpod pods --json" prints (pods.json).
 type Pods struct {
 	Contract int   `json:"contract"`
