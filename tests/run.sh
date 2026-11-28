@@ -973,6 +973,7 @@ lpod quadlet fetch https://example.test/catalog.git --ref v2 --path nextcloud/ -
 check '.manifest == "name: nextcloud\n" and .manifest_path == "nextcloud"'
 check '[.files[].name] == ["nextcloud-app.container", "nextcloud-db.container", "nextcloud.pod", "pods.yml"]'
 check '.files[0].content == "[Container]\nPod=nextcloud.pod\n"'
+check '.files[0] | keys == ["content", "name"]'
 keeps_contract quadlet-fetch '.'
 keeps_contract quadlet-fetch '.files[0]'
 calls_like "^git .*clone --quiet --depth 1 --branch v2 -- https://example.test/catalog.git " 1
@@ -1001,6 +1002,60 @@ said "goodbye is not a directory in the repository."
 lpod_status quadlet fetch https://example.test/bare.git --ref main --depth 1 --json
 exited_with 1
 said "Unknown option: --depth"
+
+test_case "quadlet catalog returns the pods.yml of each directory at the root"
+REPOSITORY="${LPOD_TEST_HOST}/repositories/quadlets"
+mkdir -p "${REPOSITORY}/jellyfin" "${REPOSITORY}/mariadb" "${REPOSITORY}/empty" "${REPOSITORY}/.github" "${REPOSITORY}/big" "${WORK}/outside-catalog"
+printf 'name: root\n' > "${REPOSITORY}/pods.yml"
+printf 'name: jellyfin\n' > "${REPOSITORY}/jellyfin/pods.yml"
+printf 'name: mariadb\n' > "${REPOSITORY}/mariadb/pods.yml"
+printf '[Container]\n' > "${REPOSITORY}/empty/empty.container"
+printf 'name: hidden\n' > "${REPOSITORY}/.github/pods.yml"
+head -c 70000 /dev/zero | tr '\0' '#' > "${REPOSITORY}/big/pods.yml"
+printf 'name: host\n' > "${WORK}/outside-catalog/pods.yml"
+ln -s "${WORK}/outside-catalog" "${REPOSITORY}/linked"
+lpod quadlet catalog https://example.test/quadlets.git --ref v3 --json
+check '.commit == "abc1234" and [.applications[].path] == ["jellyfin", "mariadb"] and .applications[0].manifest == "name: jellyfin\n"'
+keeps_contract quadlet-catalog '.'
+keeps_contract quadlet-catalog '.applications[0]'
+calls_like "^git .*clone --quiet --depth 1 --branch v3 -- https://example.test/quadlets.git " 1
+lpod_status quadlet catalog https://example.test/quadlets.git --ref --upload-pack=touch --json
+exited_with 1
+calls_like "^git .*upload-pack" 0
+
+test_case "quadlet head and tags read the repository's refs without cloning"
+mkdir -p "${LPOD_TEST_HOST}/repositories"
+printf '%s\t%s\n' \
+    c41e9a2d7f0b6e3a9c85d1f4b2e7a6c3d9f08e15 refs/heads/main \
+    1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/tags/v3.0.0 \
+    2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/tags/v3.2.0 \
+    c41e9a2ccccccccccccccccccccccccccccccccc 'refs/tags/v3.2.0^{}' \
+    8b03d17ddddddddddddddddddddddddddddddddd refs/tags/v3.2.0-rc.1 \
+    a41f9c2eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee refs/tags/v3.10.0 \
+    0000000fffffffffffffffffffffffffffffffff refs/tags/--upload-pack > "${LPOD_TEST_HOST}/repositories/quadlets.refs"
+lpod quadlet head https://example.test/quadlets.git --ref main --json
+check '. == {"contract": 1, "branch": "main", "commit": "c41e9a2d7f0b6e3a9c85d1f4b2e7a6c3d9f08e15"}'
+keeps_contract quadlet-head '.'
+calls_like "^git .*ls-remote --heads -- https://example.test/quadlets.git refs/heads/main$" 1
+lpod quadlet head https://example.test/quadlets.git --ref v3.2.0 --json
+check '.commit == null'
+lpod_status quadlet head https://example.test/quadlets.git --json
+exited_with 1
+said "Pass the branch with --ref."
+lpod quadlet tags https://example.test/quadlets.git --json
+check '.tags == [
+    {"name": "v3.10.0", "commit": "a41f9c2"},
+    {"name": "v3.2.0", "commit": "c41e9a2"},
+    {"name": "v3.2.0-rc.1", "commit": "8b03d17"},
+    {"name": "v3.0.0", "commit": "1111111"}
+]'
+keeps_contract quadlet-tags '.'
+keeps_contract quadlet-tags '.tags[0]'
+calls_like "^git .*ls-remote --tags -- https://example.test/quadlets.git$" 1
+calls_like "^git .*clone" 0
+lpod_status quadlet tags file:///etc --json
+exited_with 1
+said "Use an https://, ssh:// or git@ repository URL."
 
 DROPINS="${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
 

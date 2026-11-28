@@ -77,6 +77,16 @@ func Stream(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name
 // failure describes a command that failed, with the last line it printed on
 // stderr, which usually says why.
 func failure(name string, args []string, stderr string, err error) error {
+	// A command run through env, such as "env GIT_TERMINAL_PROMPT=0 git
+	// clone", is named by the command env runs...
+	if name == "env" {
+		for len(args) > 1 && strings.Contains(args[0], "=") {
+			args = args[1:]
+		}
+
+		name, args = args[0], args[1:]
+	}
+
 	command := name
 	if len(args) > 0 {
 		command += " " + args[0]
