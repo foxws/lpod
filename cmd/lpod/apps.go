@@ -30,7 +30,8 @@ const appCommand = "_app"
 // "lpod APP files write". The other actions are the bash script's too.
 var appActions = map[string][]string{
 	"status":   nil,
-	"files":    {"write", "remove"},
+	"files":    nil,
+	"secret":   nil,
 	"logs":     nil,
 	"timers":   nil,
 	"routes":   {"set", "remove"},
@@ -48,8 +49,15 @@ var appSubcommands = map[string]string{
 	"ondemand": "status",
 }
 
-// timerSubcommands are the subcommands of "lpod APP timers".
-var timerSubcommands = []string{"set", "remove", "run"}
+// subcommandsFirst are the actions whose subcommands go first in the hidden
+// command, and APP last, after "--", so an application named like a
+// subcommand, such as "run", is still the application: "lpod demo timers
+// set --stdin --json" runs as "lpod _app timers set --stdin --json -- demo".
+var subcommandsFirst = map[string][]string{
+	"timers": {"set", "remove", "run"},
+	"files":  {"write", "remove"},
+	"secret": {"add"},
+}
 
 // listingNames are the listings an application may be named like, as in
 // "lpod pods status --json" for Pods' own application, as the bash script
@@ -86,18 +94,20 @@ func asAppCommand(root *cobra.Command, args []string) ([]string, bool) {
 		return append([]string{appCommand, args[1], args[2], args[0]}, args[3:]...), true
 	}
 
-	// timers has subcommands, which go first, and APP last, after "--", so
-	// an application named like one, such as "run", is still the
-	// application...
-	if args[1] == "timers" {
+	if subcommands, ok := subcommandsFirst[args[1]]; ok {
 		rest := args[2:]
-		if len(rest) > 0 && slices.Contains(timerSubcommands, rest[0]) {
-			translated := append([]string{appCommand, "timers", rest[0]}, rest[1:]...)
 
-			return append(translated, "--", args[0]), true
+		// The words after "--" stay the action's, before APP...
+		if slices.Contains(rest, "--") {
+			return args, false
 		}
 
-		translated := append([]string{appCommand, "timers"}, rest...)
+		translated := []string{appCommand, args[1]}
+		if len(rest) > 0 && slices.Contains(subcommands, rest[0]) {
+			translated, rest = append(translated, rest[0]), rest[1:]
+		}
+
+		translated = append(translated, rest...)
 
 		return append(translated, "--", args[0]), true
 	}
@@ -181,7 +191,7 @@ func newApp() *cobra.Command {
 	}
 
 	status.Flags().Bool("json", false, "print it as JSON, which is the only way it prints it")
-	app.AddCommand(status, newAppFiles(), newAppLogs(), newAppTimers(), newAppRoutes(), newAppOnDemand())
+	app.AddCommand(status, newAppFiles(), newAppLogs(), newAppTimers(), newAppRoutes(), newAppOnDemand(), newAppSecret())
 	app.AddCommand(newAppStart("up"), newAppStart("restart"), newAppDown(), newAppRedeploy())
 
 	return app
@@ -217,6 +227,116 @@ func newAppFiles() *cobra.Command {
 	}
 
 	command.Flags().Bool("json", false, "print them as JSON, which is the only way it prints them")
+
+	var stdin bool
+
+	write := &cobra.Command{
+		Use:   "write NAME APP --stdin --json",
+		Short: "Write a drop-in next to one of an application's Quadlets, from stdin",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			written := args[:len(args)-1]
+
+			switch {
+			case len(written) == 0 || !stdin:
+				return errors.New("Usage: lpod APP files write NAME --stdin --json") //nolint:staticcheck // printed as it is
+			case len(written) > 1:
+				return errors.New("Write one drop-in at a time.") //nolint:staticcheck // printed as it is
+			}
+
+			app, err := resolve(cmd, args[len(args)-1])
+			if err != nil {
+				return err
+			}
+
+			payload, err := editor().WriteDropin(cmd.Context(), app, written[0], cmd.InOrStdin())
+			if err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), payload)
+		},
+	}
+
+	write.Flags().BoolVar(&stdin, "stdin", false, "read the drop-in from stdin, which is the only way it's read")
+
+	remove := &cobra.Command{
+		Use:   "remove NAME... APP --json",
+		Short: "Remove some of an application's Quadlets and drop-ins",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := resolve(cmd, args[len(args)-1])
+			if err != nil {
+				return err
+			}
+
+			payload, err := editor().RemoveFiles(cmd.Context(), app, args[:len(args)-1])
+			if err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), payload)
+		},
+	}
+
+	for _, sub := range []*cobra.Command{write, remove} {
+		sub.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	}
+
+	command.AddCommand(write, remove)
+
+	return command
+}
+
+// editor changes applications' files on the host lpod runs on.
+func editor() applications.Editor {
+	podmanClient, systemdClient := clients()
+
+	return applications.Editor{Podman: podmanClient, Systemd: systemdClient}
+}
+
+// errSecretUsage is the message for "lpod APP secret" without add.
+var errSecretUsage = errors.New("Usage: lpod APP secret add NAME --type env|mount --target TARGET --json") //nolint:staticcheck // printed as it is
+
+// newAppSecret returns "lpod APP secret add NAME --type env|mount --target
+// TARGET --json".
+func newAppSecret() *cobra.Command {
+	command := &cobra.Command{
+		Use:   "secret APP --json",
+		Short: "Give an application's main container a secret",
+		RunE:  func(*cobra.Command, []string) error { return errSecretUsage },
+	}
+
+	command.Flags().Bool("json", false, "print the result as JSON")
+
+	options := applications.SecretOptions{Type: "env"}
+
+	add := &cobra.Command{
+		Use:   "add NAME APP --json",
+		Short: "Give an application's main container a secret, with a drop-in next to its Quadlet",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) != 2 {
+				return errSecretUsage
+			}
+
+			app, err := resolve(cmd, args[1])
+			if err != nil {
+				return err
+			}
+
+			if err := editor().AddSecret(cmd.Context(), app, args[0], options); err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	add.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	add.Flags().StringVar(&options.Type, "type", "env", "env for an environment variable, or mount for a file in /run/secrets")
+	add.Flags().StringVar(&options.Target, "target", "", "the variable, or the file, which is the secret's name by default")
+	command.AddCommand(add)
 
 	return command
 }

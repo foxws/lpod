@@ -24,7 +24,7 @@ func TestRunPrintsTheVersion(t *testing.T) {
 }
 
 func TestRunHandsOffWhatIsntPorted(t *testing.T) {
-	for _, args := range [][]string{{}, {"demo", "remove", "--json"}, {"demo", "restart"}, {"demo", "files", "write", "a.conf", "--stdin", "--json"}, {"demo", "version"}, {"container", "demo-app", "pause", "--json"}, {"container", "demo-app", "restart"}, {"container", "demo-app", "exec", "--", "echo", "--json"}, {"help"}, {"completion"}, {"--help"}} {
+	for _, args := range [][]string{{}, {"demo", "remove", "--json"}, {"demo", "restart"}, {"demo", "version"}, {"container", "demo-app", "pause", "--json"}, {"container", "demo-app", "restart"}, {"container", "demo-app", "exec", "--", "echo", "--json"}, {"help"}, {"completion"}, {"--help"}} {
 		var stdout, stderr bytes.Buffer
 
 		if _, ported := run(context.Background(), args, &stdout, &stderr); ported {
@@ -124,15 +124,17 @@ func TestAsAppCommand(t *testing.T) {
 		{[]string{"pods", "status", "--json"}, []string{"_app", "status", "pods", "--json"}},
 		{[]string{"demo", "status"}, nil},
 		{[]string{"demo", "logs", "--lines", "5", "--json"}, []string{"_app", "logs", "demo", "--lines", "5", "--json"}},
-		{[]string{"demo", "files", "--json"}, []string{"_app", "files", "demo", "--json"}},
+		{[]string{"demo", "files", "--json"}, []string{"_app", "files", "--json", "--", "demo"}},
+		{[]string{"demo", "files", "write", "demo.container.d/a.conf", "--stdin", "--json"}, []string{"_app", "files", "write", "demo.container.d/a.conf", "--stdin", "--json", "--", "demo"}},
+		{[]string{"demo", "files", "remove", "demo.container.d/a.conf", "--json"}, []string{"_app", "files", "remove", "demo.container.d/a.conf", "--json", "--", "demo"}},
+		{[]string{"demo", "secret", "add", "demo-key", "--target", "APP_KEY", "--json"}, []string{"_app", "secret", "add", "demo-key", "--target", "APP_KEY", "--json", "--", "demo"}},
+		{[]string{"write", "files", "--json"}, []string{"_app", "files", "--json", "--", "write"}},
 		{[]string{"demo", "timers", "--json"}, []string{"_app", "timers", "--json", "--", "demo"}},
 		{[]string{"demo", "timers", "set", "--stdin", "--json"}, []string{"_app", "timers", "set", "--stdin", "--json", "--", "demo"}},
 		{[]string{"demo", "timers", "run", "backup", "--json"}, []string{"_app", "timers", "run", "backup", "--json", "--", "demo"}},
 		{[]string{"demo", "timers", "remove", "--json"}, []string{"_app", "timers", "remove", "--json", "--", "demo"}},
 		{[]string{"run", "timers", "--json"}, []string{"_app", "timers", "--json", "--", "run"}},
 		{[]string{"demo", "routes", "--json"}, []string{"_app", "routes", "demo", "--json"}},
-		{[]string{"demo", "files", "write", "demo.container.d/a.conf", "--stdin", "--json"}, nil},
-		{[]string{"demo", "files", "remove", "demo.container.d/a.conf", "--json"}, nil},
 		{[]string{"demo", "routes", "remove", "--json"}, nil},
 		{[]string{"demo", "logs"}, nil},
 		{[]string{"demo", "restart", "--json"}, []string{"_app", "restart", "demo", "--json"}},

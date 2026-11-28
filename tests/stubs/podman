@@ -195,8 +195,23 @@ case "$*" in
 
         cat "$HOST/quadlets/$3"
         ;;
+    # Like Podman 6.2, "quadlet rm" refuses a Quadlet of an application
+    # without --recursive: removing one would remove the whole application...
+    "quadlet rm "*)
+        if [[ " $* " != *" --recursive "* ]]; then
+            for NAME in "${@:3}"; do
+                APP="$(jq -r --arg name "$NAME" 'first(.[] | select(.Name == $name) | .App) // empty' "$HOST/quadlet-list.json")"
+
+                if [ -n "$APP" ]; then
+                    echo "Error: refusing to remove application \"${APP}\": recursive option is not set" >&2
+
+                    exit 125
+                fi
+            done
+        fi
+        ;;
     # Removing anything else always works, and the log shows what was removed...
-    "quadlet rm "*|"volume rm "*|"image rm "*|"secret rm "*|"network rm "*) ;;
+    "volume rm "*|"image rm "*|"secret rm "*|"network rm "*) ;;
     # The secret's value comes on stdin, and is kept to compare...
     "secret create "*) cat > "$HOST/secret-value" ;;
     "cp "*) ;;
