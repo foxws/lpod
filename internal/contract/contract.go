@@ -370,6 +370,57 @@ type QuadletCheck struct {
 	Units []string `json:"units"`
 }
 
+// QuadletFetch is what "lpod quadlet fetch URL --ref REF [--path DIR]
+// --json" prints (quadlet-fetch.json, quadlet-fetch-manifest.json).
+type QuadletFetch struct {
+	Contract int    `json:"contract"`
+	Commit   string `json:"commit"`
+	// Manifest is the nearest pods.yml, and ManifestPath the directory it's
+	// in ("" for the repository's root), or both are null without one.
+	Manifest     *string   `json:"manifest"`
+	ManifestPath *string   `json:"manifest_path"`
+	Files        []AppFile `json:"files"`
+}
+
+// QuadletCatalog is what "lpod quadlet catalog URL --ref REF --json"
+// prints (quadlet-catalog.json).
+type QuadletCatalog struct {
+	Contract     int                  `json:"contract"`
+	Commit       string               `json:"commit"`
+	Applications []CatalogApplication `json:"applications"`
+}
+
+// CatalogApplication is a directory at the root of a repository, with its
+// pods.yml.
+type CatalogApplication struct {
+	Path     string `json:"path"`
+	Manifest string `json:"manifest"`
+}
+
+// QuadletHead is what "lpod quadlet head URL --ref BRANCH --json" prints
+// (quadlet-head.json).
+type QuadletHead struct {
+	Contract int    `json:"contract"`
+	Branch   string `json:"branch"`
+	// Commit is the branch's newest commit, in full, or null when the
+	// repository has no such branch.
+	Commit *string `json:"commit"`
+}
+
+// QuadletTags is what "lpod quadlet tags URL --json" prints
+// (quadlet-tags.json).
+type QuadletTags struct {
+	Contract int          `json:"contract"`
+	Tags     []QuadletTag `json:"tags"`
+}
+
+// QuadletTag is a tag of a repository, and the short ID of the commit it
+// points at.
+type QuadletTag struct {
+	Name   string `json:"name"`
+	Commit string `json:"commit"`
+}
+
 // Pods is what "lpod pods --json" prints (pods.json).
 type Pods struct {
 	Contract int   `json:"contract"`

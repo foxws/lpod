@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # A stand-in for git: "clone" copies LPOD_TEST_HOST/repositories/NAME, where
 # NAME is the last part of the URL without ".git", with its symlinks as they
-# are, and "rev-parse" prints a fixed commit. Every call is logged to
+# are, "rev-parse" prints a fixed commit, and "ls-remote --heads|--tags --
+# URL [REF...]" prints the lines of LPOD_TEST_HOST/repositories/NAME.refs
+# ("COMMIT<TAB>REF") of that kind, or of those refs. Every call is logged to
 # LPOD_TEST_LOG...
 
 HOST="${LPOD_TEST_HOST:?}"
@@ -32,5 +34,26 @@ case "${ARGS[0]:-}" in
         cp -a "$REPOSITORY" "${ARGS[-1]}"
         ;;
     rev-parse) echo "abc1234" ;;
+    ls-remote)
+        KIND="${ARGS[1]#--}"
+        URL="${ARGS[3]}"
+        REFS="${HOST}/repositories/$(basename "$URL" .git).refs"
+
+        if [ ! -f "$REFS" ]; then
+            echo "fatal: repository '${URL}' not found" >&2
+
+            exit 128
+        fi
+
+        while IFS=$'\t' read -r COMMIT REF; do
+            [[ "$REF" == "refs/${KIND}/"* ]] || continue
+
+            if [ ${#ARGS[@]} -gt 4 ] && [[ " ${ARGS[*]:4} " != *" ${REF} "* ]]; then
+                continue
+            fi
+
+            printf '%s\t%s\n' "$COMMIT" "$REF"
+        done < "$REFS"
+        ;;
     *) echo "git stub: unexpected call: $*" >&2; exit 1 ;;
 esac

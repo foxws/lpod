@@ -83,3 +83,11 @@ func TestStreamFailsWhenTheCommandIsMissing(t *testing.T) {
 		t.Error("got no error")
 	}
 }
+
+func TestExecNamesTheCommandEnvRuns(t *testing.T) {
+	_, err := Exec(context.Background(), "env", "GIT_TERMINAL_PROMPT=0", "sh", "-c", "echo 'fatal: not found' >&2; exit 128")
+
+	if err == nil || err.Error() != "sh -c: fatal: not found" {
+		t.Errorf("got %v", err)
+	}
+}
