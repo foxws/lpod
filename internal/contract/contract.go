@@ -335,6 +335,18 @@ type OnDemandSchedule struct {
 	Environment map[string]string `json:"environment"`
 }
 
+// Prune is what "lpod images|containers|volumes|networks prune --json"
+// prints (image-prune.json and the others).
+type Prune struct {
+	Contract int `json:"contract"`
+	// Removed are the short IDs of the images and containers it removed,
+	// or the names of the volumes and networks.
+	Removed []string `json:"removed"`
+	// Reclaimed is the bytes the removed images took, which may share
+	// layers, or null when lpod doesn't know, as for the others.
+	Reclaimed *int64 `json:"reclaimed"`
+}
+
 // Pods is what "lpod pods --json" prints (pods.json).
 type Pods struct {
 	Contract int   `json:"contract"`

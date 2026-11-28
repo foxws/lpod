@@ -30,7 +30,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 
 	root.SetOut(stdout)
 	root.SetVersionTemplate("lpod {{.Version}}\n")
-	root.AddCommand(newVersion(), newHost(), newAutoUpdate(), newEvents(), newJournal(), newSettings(), newApps(), newApp(), newContainer())
+	root.AddCommand(newVersion(), newHost(), newAutoUpdate(), newEvents(), newJournal(), newSettings(), newApps(), newApp(), newContainer(), newImage())
 	root.AddCommand(newListings()...)
 
 	return root
@@ -40,6 +40,10 @@ func newRoot(stdout io.Writer) *cobra.Command {
 // "lpod images --json". Without --json, the same word is free as the name of
 // an application or service, as in "lpod images status".
 const jsonOnly = "lpod/json-only"
+
+// takesArgs marks a --json command whose words are its arguments, such as
+// "lpod image pull REF --json", not an application named like it.
+const takesArgs = "lpod/takes-args"
 
 // isPorted says whether lpod implements args in Go: "--version", or one of
 // root's commands. Anything else, such as "lpod demo status", goes to the
@@ -67,7 +71,9 @@ func isPorted(root *cobra.Command, args []string) bool {
 	// --json", or one of its subcommands that's still the bash script's,
 	// such as "lpod images prune --json". A flag lpod doesn't know is an
 	// error for lpod in Go to print...
-	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+	withArgs := command.Annotations[takesArgs] != ""
+
+	if !withArgs && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		return false
 	}
 
@@ -77,7 +83,7 @@ func isPorted(root *cobra.Command, args []string) bool {
 
 	asJSON, _ := command.Flags().GetBool("json")
 
-	return asJSON && len(command.Flags().Args()) == 0
+	return asJSON && (withArgs || len(command.Flags().Args()) == 0)
 }
 
 // rootful says whether lpod runs as root, which manages the system's

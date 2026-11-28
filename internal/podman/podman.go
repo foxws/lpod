@@ -490,6 +490,40 @@ func (c Client) Secrets(ctx context.Context) ([]Secret, error) {
 	return secrets, c.json(ctx, &secrets, append([]string{"secret", "inspect", "--"}, ids...)...)
 }
 
+// Pull runs "podman pull" for ref, which has been checked (see
+// images.ValidReference).
+func (c Client) Pull(ctx context.Context, ref string) error {
+	_, err := c.Run(ctx, c.Binary, "pull", "--quiet", "--", ref)
+
+	return err
+}
+
+// RemoveImage runs "podman image rm" for the image id. Podman refuses an
+// image a container uses.
+func (c Client) RemoveImage(ctx context.Context, id string) error {
+	_, err := c.Run(ctx, c.Binary, "image", "rm", "--", id)
+
+	return err
+}
+
+// Prune runs "podman KIND prune --force", where kind is "image",
+// "container", "volume" or "network", and returns what it removed: IDs, or
+// the names of volumes and networks. Images are pruned with --all, so an
+// image no container uses goes too, not only a dangling one.
+func (c Client) Prune(ctx context.Context, kind string) ([]string, error) {
+	args := []string{kind, "prune", "--force"}
+	if kind == "image" {
+		args = []string{"image", "prune", "--all", "--force"}
+	}
+
+	out, err := c.Run(ctx, c.Binary, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	return strings.Fields(string(out)), nil
+}
+
 // Quadlets runs "podman quadlet list": the Quadlets installed for this user,
 // or for the system as root.
 func (c Client) Quadlets(ctx context.Context) ([]Quadlet, error) {

@@ -332,3 +332,39 @@ func TestSecretsWithoutAny(t *testing.T) {
 		t.Errorf("got %+v, %v, want none and no inspect", secrets, err)
 	}
 }
+
+func TestPull(t *testing.T) {
+	client := Client{Binary: "podman", Run: answer("podman pull --quiet -- docker.io/library/valkey:9", "sha256:abc\n")}
+
+	if err := client.Pull(context.Background(), "docker.io/library/valkey:9"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestRemoveImage(t *testing.T) {
+	client := Client{Binary: "podman", Run: answer("podman image rm -- e5e5e5e5e5e5", "Untagged: x\nDeleted: e5e5\n")}
+
+	if err := client.RemoveImage(context.Background(), "e5e5e5e5e5e5"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestPrune(t *testing.T) {
+	for kind, want := range map[string]string{
+		"image":     "podman image prune --all --force",
+		"container": "podman container prune --force",
+		"volume":    "podman volume prune --force",
+		"network":   "podman network prune --force",
+	} {
+		client := Client{Binary: "podman", Run: answer(want, "one\ntwo\n")}
+
+		removed, err := client.Prune(context.Background(), kind)
+		if err != nil || strings.Join(removed, " ") != "one two" {
+			t.Errorf("%s: got %q and %v", kind, removed, err)
+		}
+	}
+
+	if removed, err := (Client{Binary: "podman", Run: answer("podman network prune --force", "")}).Prune(context.Background(), "network"); err != nil || len(removed) != 0 {
+		t.Errorf("got %q and %v, want nothing", removed, err)
+	}
+}
