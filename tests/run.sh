@@ -973,6 +973,7 @@ lpod quadlet fetch https://example.test/catalog.git --ref v2 --path nextcloud/ -
 check '.manifest == "name: nextcloud\n" and .manifest_path == "nextcloud"'
 check '[.files[].name] == ["nextcloud-app.container", "nextcloud-db.container", "nextcloud.pod", "pods.yml"]'
 check '.files[0].content == "[Container]\nPod=nextcloud.pod\n"'
+check '.files[0] | keys == ["content", "name"]'
 keeps_contract quadlet-fetch '.'
 keeps_contract quadlet-fetch '.files[0]'
 calls_like "^git .*clone --quiet --depth 1 --branch v2 -- https://example.test/catalog.git " 1

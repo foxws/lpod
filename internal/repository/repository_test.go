@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -97,6 +98,10 @@ func TestFetch(t *testing.T) {
 
 	if payload.Manifest == nil || *payload.Manifest != "name: root\n" || *payload.ManifestPath != "" {
 		t.Errorf("got the manifest %v in %v", payload.Manifest, payload.ManifestPath)
+	}
+
+	if out, _ := json.Marshal(payload.Files[0]); string(out) != `{"name":"demo.container","content":"[Container]\n"}` {
+		t.Errorf("got the file %s, want only its name and content", out)
 	}
 
 	if !strings.HasPrefix(f.calls[0], "env GIT_TERMINAL_PROMPT=0 git -c protocol.ext.allow=never -c protocol.file.allow=never clone --quiet --depth 1 --branch main -- https://example.test/apps.git /") {

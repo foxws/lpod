@@ -113,7 +113,7 @@ func (c Client) Fetch(ctx context.Context, url, ref, dir string) (contract.Quadl
 		return contract.QuadletFetch{}, fmt.Errorf("%s is not a directory in the repository.", dir) //nolint:staticcheck // printed as it is
 	}
 
-	payload := contract.QuadletFetch{Contract: contract.Current, Commit: commit, Files: []contract.AppFile{}}
+	payload := contract.QuadletFetch{Contract: contract.Current, Commit: commit, Files: []contract.RepositoryFile{}}
 
 	// The nearest pods.yml, from dir up to the root...
 	for lookup := dir; ; lookup = parent(lookup) {
@@ -142,7 +142,7 @@ func (c Client) Fetch(ctx context.Context, url, ref, dir string) (contract.Quadl
 		}
 
 		if content, ok := readRegular(filepath.Join(clone, dir, name), MaxFile-1); ok {
-			payload.Files = append(payload.Files, contract.AppFile{Name: name, Content: content})
+			payload.Files = append(payload.Files, contract.RepositoryFile{Name: name, Content: content})
 		}
 	}
 

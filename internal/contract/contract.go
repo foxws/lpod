@@ -377,9 +377,16 @@ type QuadletFetch struct {
 	Commit   string `json:"commit"`
 	// Manifest is the nearest pods.yml, and ManifestPath the directory it's
 	// in ("" for the repository's root), or both are null without one.
-	Manifest     *string   `json:"manifest"`
-	ManifestPath *string   `json:"manifest_path"`
-	Files        []AppFile `json:"files"`
+	Manifest     *string          `json:"manifest"`
+	ManifestPath *string          `json:"manifest_path"`
+	Files        []RepositoryFile `json:"files"`
+}
+
+// RepositoryFile is a file of a directory in a repository, with its
+// contents.
+type RepositoryFile struct {
+	Name    string `json:"name"`
+	Content string `json:"content"`
 }
 
 // QuadletCatalog is what "lpod quadlet catalog URL --ref REF --json"
