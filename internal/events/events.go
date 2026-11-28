@@ -110,8 +110,10 @@ func Build(records []record, quadlets []podman.Quadlet, limit int) []contract.Ev
 
 		event := contract.Event{Type: r.Type, Action: r.Status, Name: r.Name}
 
+		// The time keeps its nanoseconds, so events of the same second
+		// still sort newest first. The contract writes it to the second...
 		if r.TimeNano > 0 {
-			event.Time = contract.Time{Time: time.Unix(0, r.TimeNano).Truncate(time.Second)}
+			event.Time = contract.Time{Time: time.Unix(0, r.TimeNano)}
 		}
 
 		if r.Type == "image" {

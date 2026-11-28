@@ -243,6 +243,14 @@ lpod images status --json
 check '.application.name == "images"'
 calls_like "^podman images" 0
 
+# Pods' own application is named "pods", which has timers...
+add_quadlet pods.container pods $'[Container]\nImage=ghcr.io/foxws/pods:1'
+lpod pods timers --json
+check '.timers == []'
+lpod_status pods timers run backup --json
+exited_with 1
+calls_like "^podman pod ps" 0
+
 test_case "images shows an update until the image is pulled"
 lpod auto-update --dry-run --json
 lpod images --json

@@ -82,3 +82,25 @@ func TestListRefusesWrongFlags(t *testing.T) {
 		t.Errorf("ran %q", call)
 	}
 }
+
+func TestBuildSortsEventsOfTheSameSecondNewestFirst(t *testing.T) {
+	// Podman prints them oldest first: valkey died, then schedule, in the
+	// same second...
+	records, err := parse([]byte(`{"Type": "container", "Status": "died", "Name": "valkey", "timeNano": 1795000000100000000}
+{"Type": "container", "Status": "died", "Name": "schedule", "timeNano": 1795000000900000000}
+{"Type": "container", "Status": "start", "Name": "app", "timeNano": 1794999999000000000}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed := Build(records, nil, 2)
+
+	if len(listed) != 2 || listed[0].Name != "schedule" || listed[1].Name != "valkey" {
+		t.Errorf("got %+v, want schedule and then valkey", listed)
+	}
+
+	if out, _ := json.Marshal(listed[0].Time); string(out) != `"2026-11-18T11:06:40+00:00"` {
+		t.Errorf("got the time %s, want it to the second", out)
+	}
+}
