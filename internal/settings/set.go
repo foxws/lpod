@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/foxws/lpod/internal/atomicfile"
 	"github.com/foxws/lpod/internal/systemd"
 )
 
@@ -59,7 +60,7 @@ func Set(ctx context.Context, m Machine, options Options, podman string) error {
 	reload := false
 
 	if options.Schedule != "" {
-		if err := writeFile(ScheduleDropin(m.Rootful, m.Getenv), "[Timer]\nOnCalendar=\nOnCalendar="+options.Schedule+"\n"); err != nil {
+		if err := atomicfile.Write(ScheduleDropin(m.Rootful, m.Getenv), "[Timer]\nOnCalendar=\nOnCalendar="+options.Schedule+"\n"); err != nil {
 			return err
 		}
 
@@ -127,28 +128,7 @@ func setRollback(path string, rollback bool, podman string) (bool, error) {
 		return err == nil, err
 	}
 
-	return true, writeFile(path, "[Service]\nExecStart=\nExecStart="+podman+" auto-update --rollback=false\n")
-}
-
-// writeFile writes content to path, with its directory, through a file
-// next to it that replaces it, so systemd never reads half of it.
-func writeFile(path, content string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-
-	temporary := path + ".lpod-new"
-	if err := os.WriteFile(temporary, []byte(content), 0o644); err != nil {
-		return err
-	}
-
-	if err := os.Rename(temporary, path); err != nil {
-		_ = os.Remove(temporary)
-
-		return err
-	}
-
-	return nil
+	return true, atomicfile.Write(path, "[Service]\nExecStart=\nExecStart="+podman+" auto-update --rollback=false\n")
 }
 
 // OnOff reads an on or off value of the option name, such as --rollback.

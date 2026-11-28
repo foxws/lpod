@@ -95,6 +95,12 @@ func (c Client) EnableNow(ctx context.Context, units ...string) error {
 	return c.systemctl(ctx, append([]string{"enable", "--now", "--"}, units...)...)
 }
 
+// Enable runs "systemctl enable" for units, so they start at every boot,
+// without starting them now.
+func (c Client) Enable(ctx context.Context, units ...string) error {
+	return c.systemctl(ctx, append([]string{"enable", "--"}, units...)...)
+}
+
 // DisableNow runs "systemctl disable --now" for units: they stop now, and
 // no longer start at boot.
 func (c Client) DisableNow(ctx context.Context, units ...string) error {
@@ -124,6 +130,14 @@ func (c Client) SetLinger(ctx context.Context, user string, on bool) error {
 // value, with "systemd-analyze calendar".
 func (c Client) ValidCalendar(ctx context.Context, expression string) error {
 	_, err := c.Run(ctx, "systemd-analyze", "calendar", "--", expression)
+
+	return err
+}
+
+// ValidTimespan says whether systemd takes span as a time span, such as
+// "5min" or "1h 30min", with "systemd-analyze timespan".
+func (c Client) ValidTimespan(ctx context.Context, span string) error {
+	_, err := c.Run(ctx, "systemd-analyze", "timespan", "--", span)
 
 	return err
 }
