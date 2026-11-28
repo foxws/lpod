@@ -8,7 +8,9 @@ package systemd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,17 +60,90 @@ func (c Client) Show(ctx context.Context, units []string, properties ...string) 
 	return parseShow(string(out)), nil
 }
 
-// Act runs "systemctl start", "stop" or "restart" for units, without
-// waiting for systemd to finish the job (--no-block), as Pods doesn't wait
-// over SSH. The unit names come after "--".
-func (c Client) Act(ctx context.Context, action string, units ...string) error {
+// Act runs "systemctl start", "stop" or "restart" for units. With wait,
+// systemctl waits for systemd to finish the job, and else it returns once
+// the job is queued (--no-block). The unit names come after "--".
+func (c Client) Act(ctx context.Context, action string, wait bool, units ...string) error {
 	args := append([]string{}, c.Systemctl[1:]...)
-	args = append(args, "--no-block", action, "--")
-	args = append(args, units...)
+	if !wait {
+		args = append(args, "--no-block")
+	}
+
+	args = append(append(args, action, "--"), units...)
 
 	_, err := c.Run(ctx, c.Systemctl[0], args...)
 
 	return err
+}
+
+// Kill runs "systemctl kill" with signal, such as "SIGKILL", for units.
+func (c Client) Kill(ctx context.Context, signal string, units ...string) error {
+	args := append([]string{}, c.Systemctl[1:]...)
+	args = append(append(args, "kill", "--signal="+signal, "--"), units...)
+
+	_, err := c.Run(ctx, c.Systemctl[0], args...)
+
+	return err
+}
+
+// ResetFailed runs "systemctl reset-failed" for units, which clears their
+// failed state and their start limit.
+func (c Client) ResetFailed(ctx context.Context, units ...string) error {
+	args := append([]string{}, c.Systemctl[1:]...)
+	args = append(append(args, "reset-failed", "--"), units...)
+
+	_, err := c.Run(ctx, c.Systemctl[0], args...)
+
+	return err
+}
+
+// RunTransient runs command in a transient service named unit, with
+// systemd-run in the same scope, without waiting for it. Its output goes to
+// the journal, and systemd forgets the unit once it's done (--collect).
+func (c Client) RunTransient(ctx context.Context, unit string, command ...string) error {
+	args := []string{"--quiet", "--collect", "--no-block"}
+	if slices.Contains(c.Systemctl, "--user") {
+		args = append(args, "--user")
+	}
+
+	args = append(append(args, "--unit", unit, "--"), command...)
+
+	_, err := c.Run(ctx, "systemd-run", args...)
+
+	return err
+}
+
+// Active says whether the unit id is active in units, as "systemctl
+// is-active" says it: while it reloads too.
+func Active(units []Unit, id string) bool {
+	return slices.Contains([]string{"active", "reloading", "refreshing"}, ByID(units, id)["ActiveState"])
+}
+
+// plainInUnitName says whether systemd-escape leaves c as it is.
+func plainInUnitName(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == ':' || c == '_' || c == '.'
+}
+
+// Escape escapes s for a unit name, as "systemd-escape" does: a "/" becomes
+// "-", a leading "." and every character but ASCII letters, digits, ":",
+// "_" and "." become "\xNN".
+func Escape(s string) string {
+	var escaped strings.Builder
+
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+
+		switch {
+		case c == '/':
+			escaped.WriteByte('-')
+		case c == '.' && i == 0, !plainInUnitName(c):
+			fmt.Fprintf(&escaped, "\\x%02x", c)
+		default:
+			escaped.WriteByte(c)
+		}
+	}
+
+	return escaped.String()
 }
 
 // ByID returns the unit of units with the Id id, or nil.

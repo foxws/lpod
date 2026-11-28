@@ -139,7 +139,62 @@ func TestAct(t *testing.T) {
 		return nil, nil
 	})
 
-	if err := client.Act(context.Background(), "stop", "demo-app.service", "--host=evil.service"); err != nil || call != "systemctl --user --no-block stop -- demo-app.service --host=evil.service" {
+	if err := client.Act(context.Background(), "stop", false, "demo-app.service", "--host=evil.service"); err != nil || call != "systemctl --user --no-block stop -- demo-app.service --host=evil.service" {
 		t.Errorf("ran %q, %v", call, err)
+	}
+
+	if err := client.Act(context.Background(), "start", true, "demo-app.service"); err != nil || call != "systemctl --user start -- demo-app.service" {
+		t.Errorf("ran %q, %v", call, err)
+	}
+
+	if err := client.Kill(context.Background(), "SIGKILL", "a.service", "b.service"); err != nil || call != "systemctl --user kill --signal=SIGKILL -- a.service b.service" {
+		t.Errorf("ran %q, %v", call, err)
+	}
+
+	if err := client.ResetFailed(context.Background(), "a.service"); err != nil || call != "systemctl --user reset-failed -- a.service" {
+		t.Errorf("ran %q, %v", call, err)
+	}
+}
+
+func TestRunTransient(t *testing.T) {
+	var call string
+	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
+		call = strings.Join(append([]string{name}, args...), " ")
+
+		return nil, nil
+	}
+
+	_ = New(false, run).RunTransient(context.Background(), "lpod-redeploy-demo", "/usr/local/bin/lpod", "demo", "redeploy", "--json")
+	if call != "systemd-run --quiet --collect --no-block --user --unit lpod-redeploy-demo -- /usr/local/bin/lpod demo redeploy --json" {
+		t.Errorf("ran %q", call)
+	}
+
+	_ = New(true, run).RunTransient(context.Background(), "lpod-redeploy-demo", "/usr/local/bin/lpod")
+	if call != "systemd-run --quiet --collect --no-block --unit lpod-redeploy-demo -- /usr/local/bin/lpod" {
+		t.Errorf("ran %q as root", call)
+	}
+}
+
+func TestActive(t *testing.T) {
+	units := []Unit{{"Id": "a.service", "ActiveState": "active"}, {"Id": "b.service", "ActiveState": "reloading"}, {"Id": "c.service", "ActiveState": "activating"}}
+
+	if !Active(units, "a.service") || !Active(units, "b.service") || Active(units, "c.service") || Active(units, "d.service") {
+		t.Error("got the wrong states")
+	}
+}
+
+func TestEscape(t *testing.T) {
+	for in, want := range map[string]string{
+		"demo":       "demo",
+		"pods-dev":   `pods\x2ddev`,
+		"shop@2":     `shop\x402`,
+		"a.b_c:d":    "a.b_c:d",
+		".hidden":    `\x2ehidden`,
+		"dir/name":   "dir-name",
+		"with space": `with\x20space`,
+	} {
+		if got := Escape(in); got != want {
+			t.Errorf("Escape(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

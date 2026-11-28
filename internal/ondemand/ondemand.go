@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/foxws/lpod/internal/contract"
@@ -125,20 +124,21 @@ func Status(ctx context.Context, client systemd.Client, dir, app, main string) (
 
 	status := contract.OnDemandStatus{
 		Enabled:          settings != nil,
-		Awake:            active(states, main),
+		Awake:            systemd.Active(states, main),
 		OnDemandSettings: contract.OnDemandSettings{Workers: []string{}},
 	}
 
 	if settings != nil {
-		status.Listening = active(states, SocketUnit(app))
+		status.Listening = systemd.Active(states, SocketUnit(app))
 		status.OnDemandSettings = settings.Contract()
 	}
 
 	return contract.AppOnDemand{Contract: contract.Current, OnDemand: status}, nil
 }
 
-// active says whether the unit id is active, as "systemctl is-active"
-// says it: while it reloads too.
-func active(states []systemd.Unit, id string) bool {
-	return slices.Contains([]string{"active", "reloading", "refreshing"}, systemd.ByID(states, id)["ActiveState"])
+// ProxyUnit is the service of the application app that systemd starts on a
+// connection to its socket, which starts the app and passes the
+// connections on.
+func ProxyUnit(app string) string {
+	return app + "-ondemand.service"
 }

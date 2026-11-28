@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -28,11 +29,15 @@ const appCommand = "_app"
 // Go, with their subcommands that are still the bash script's, such as
 // "lpod APP files write". The other actions are the bash script's too.
 var appActions = map[string][]string{
-	"status": nil,
-	"files":  {"write", "remove"},
-	"logs":   nil,
-	"timers": {"set", "remove", "run"},
-	"routes": {"set", "remove"},
+	"status":   nil,
+	"files":    {"write", "remove"},
+	"logs":     nil,
+	"timers":   {"set", "remove", "run"},
+	"routes":   {"set", "remove"},
+	"up":       nil,
+	"down":     nil,
+	"restart":  nil,
+	"redeploy": nil,
 }
 
 // appSubcommands are the actions lpod answers in Go only with a
@@ -158,6 +163,7 @@ func newApp() *cobra.Command {
 
 	status.Flags().Bool("json", false, "print it as JSON, which is the only way it prints it")
 	app.AddCommand(status, newAppFiles(), newAppLogs(), newAppTimers(), newAppRoutes(), newAppOnDemand())
+	app.AddCommand(newAppStart("up"), newAppStart("restart"), newAppDown(), newAppRedeploy())
 
 	return app
 }
@@ -307,6 +313,137 @@ func newAppOnDemand() *cobra.Command {
 
 	status.Flags().Bool("json", false, "print it as JSON, which is the only way it prints it")
 	command.AddCommand(status)
+
+	return command
+}
+
+// actor runs the application actions on the host lpod runs on.
+func actor() applications.Actor {
+	podmanClient, systemdClient := clients()
+
+	// Without its own path, only "redeploy --no-block" fails...
+	executable, _ := os.Executable()
+
+	return applications.Actor{
+		Podman:     podmanClient,
+		Systemd:    systemdClient,
+		UnitDir:    systemd.UnitDir(rootful(), os.Getenv),
+		Executable: executable,
+	}
+}
+
+// errForce is the message for --force without down.
+var errForce = errors.New("--force only works with down.") //nolint:staticcheck // printed as it is
+
+// newAppStart returns "lpod APP up|restart --json [--no-block]".
+func newAppStart(action string) *cobra.Command {
+	var noBlock, force bool
+
+	short := "Start an application's main unit, or wake it when it's on demand"
+	if action == "restart" {
+		short = "Restart an application's main unit, or wake it when it's on demand and asleep"
+	}
+
+	command := &cobra.Command{
+		Use:   action + " APP --json",
+		Short: short,
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if force {
+				return errForce
+			}
+
+			app, err := resolve(cmd, args[0])
+			if err != nil {
+				return err
+			}
+
+			run := actor().Start
+			if action == "restart" {
+				run = actor().Restart
+			}
+
+			if err := run(cmd.Context(), app, !noBlock); err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	command.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	command.Flags().BoolVar(&noBlock, "no-block", false, "return without waiting for systemd")
+	command.Flags().BoolVar(&force, "force", false, "only for down")
+	_ = command.Flags().MarkHidden("force")
+
+	return command
+}
+
+// newAppDown returns "lpod APP down --json [--no-block] [--force]".
+func newAppDown() *cobra.Command {
+	var noBlock, force bool
+
+	command := &cobra.Command{
+		Use:   "down APP --json",
+		Short: "Stop every service of an application",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := resolve(cmd, args[0])
+			if err != nil {
+				return err
+			}
+
+			if force {
+				err = actor().ForceStop(cmd.Context(), app)
+			} else {
+				err = actor().Stop(cmd.Context(), app, !noBlock)
+			}
+
+			if err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	command.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	command.Flags().BoolVar(&noBlock, "no-block", false, "return without waiting for systemd")
+	command.Flags().BoolVar(&force, "force", false, "kill what doesn't stop, and clear the failed state, for an application that's stuck")
+
+	return command
+}
+
+// newAppRedeploy returns "lpod APP redeploy --json [--no-block]".
+func newAppRedeploy() *cobra.Command {
+	var noBlock bool
+
+	command := &cobra.Command{
+		Use:   "redeploy APP --json",
+		Short: "Pull an application's images and restart it",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := resolve(cmd, args[0])
+			if err != nil {
+				return err
+			}
+
+			if noBlock {
+				err = actor().RedeployInBackground(cmd.Context(), app)
+			} else {
+				err = actor().Redeploy(cmd.Context(), app)
+			}
+
+			if err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	command.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	command.Flags().BoolVar(&noBlock, "no-block", false, "pull and restart in a transient unit, lpod-redeploy-APP, and return at once")
 
 	return command
 }

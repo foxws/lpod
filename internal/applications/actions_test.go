@@ -1,0 +1,220 @@
+package applications
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/foxws/lpod/internal/ondemand"
+	"github.com/foxws/lpod/internal/podman"
+	"github.com/foxws/lpod/internal/systemd"
+)
+
+// fakeActor records every command, and answers "systemctl show" with the
+// units in active, podman ps with ps, and a pull of a "missing" image with
+// an error.
+type fakeActor struct {
+	calls  []string
+	active map[string]bool
+	ps     string
+}
+
+func (f *fakeActor) run(_ context.Context, name string, args ...string) ([]byte, error) {
+	call := strings.Join(append([]string{name}, args...), " ")
+	f.calls = append(f.calls, call)
+
+	switch {
+	case strings.Contains(call, " show "):
+		// show takes every unit after "--"...
+		var out strings.Builder
+
+		for _, unit := range args[slices.Index(args, "--")+1:] {
+			state := "inactive"
+			if f.active[unit] {
+				state = "active"
+			}
+
+			out.WriteString("Id=" + unit + "\nActiveState=" + state + "\n\n")
+		}
+
+		return []byte(out.String()), nil
+	case strings.HasPrefix(call, "podman ps"):
+		return []byte(f.ps), nil
+	case strings.Contains(call, "missing"):
+		return nil, errors.New("podman pull: Error: manifest unknown")
+	}
+
+	return nil, nil
+}
+
+func (f *fakeActor) actor(t *testing.T) Actor {
+	t.Helper()
+
+	return Actor{
+		Podman:     podman.Client{Binary: "podman", Run: f.run},
+		Systemd:    systemd.Client{Systemctl: []string{"systemctl", "--user"}, Run: f.run},
+		UnitDir:    t.TempDir(),
+		Executable: "/usr/local/bin/lpod",
+		Sleep:      func(time.Duration) {},
+	}
+}
+
+var shop = Resolved{Name: "shop", Main: "shop.service", Services: []string{"shop.service", "shop-queue.service"}}
+
+func TestStartAndRestartActOnTheMainUnit(t *testing.T) {
+	f := &fakeActor{}
+	a := f.actor(t)
+
+	_ = a.Start(context.Background(), shop, true)
+	_ = a.Restart(context.Background(), shop, false)
+
+	want := []string{"systemctl --user start -- shop.service", "systemctl --user --no-block restart -- shop.service"}
+	if strings.Join(f.calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("ran %q", f.calls)
+	}
+}
+
+func TestStartAndRestartWakeAnOnDemandApplicationThatSleeps(t *testing.T) {
+	f := &fakeActor{active: map[string]bool{}}
+	a := f.actor(t)
+
+	if err := os.WriteFile(ondemand.SocketPath(a.UnitDir, "shop"), []byte("# lpod-ondemand: {\"port\": 8000}\n[Socket]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = a.Start(context.Background(), shop, true)
+	_ = a.Restart(context.Background(), shop, true)
+
+	f.active["shop.service"] = true
+	_ = a.Restart(context.Background(), shop, true)
+
+	want := []string{
+		"systemctl --user start -- shop-ondemand.service",
+		"systemctl --user show --property=Id,ActiveState --timestamp=unix -- shop.service",
+		"systemctl --user start -- shop-ondemand.service",
+		"systemctl --user show --property=Id,ActiveState --timestamp=unix -- shop.service",
+		"systemctl --user restart -- shop.service",
+	}
+
+	if strings.Join(f.calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("ran\n%s", strings.Join(f.calls, "\n"))
+	}
+}
+
+func TestStopStopsEveryService(t *testing.T) {
+	f := &fakeActor{}
+
+	_ = f.actor(t).Stop(context.Background(), shop, false)
+
+	if strings.Join(f.calls, "\n") != "systemctl --user --no-block stop -- shop.service shop-queue.service" {
+		t.Errorf("ran %q", f.calls)
+	}
+}
+
+func TestForceStopKillsWaitsAndResets(t *testing.T) {
+	f := &fakeActor{active: map[string]bool{"shop-queue.service": true}}
+	a := f.actor(t)
+
+	// The queue goes down on the third look...
+	looks := 0
+	a.Sleep = func(time.Duration) {
+		looks++
+		if looks == 2 {
+			f.active["shop-queue.service"] = false
+		}
+	}
+
+	if err := a.ForceStop(context.Background(), shop); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{
+		"systemctl --user --no-block stop -- shop.service shop-queue.service",
+		"systemctl --user kill --signal=SIGKILL -- shop.service shop-queue.service",
+		"systemctl --user show --property=Id,ActiveState --timestamp=unix -- shop.service shop-queue.service",
+		"systemctl --user show --property=Id,ActiveState --timestamp=unix -- shop.service shop-queue.service",
+		"systemctl --user show --property=Id,ActiveState --timestamp=unix -- shop.service shop-queue.service",
+		"systemctl --user reset-failed -- shop.service shop-queue.service",
+	}
+
+	if strings.Join(f.calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("ran\n%s", strings.Join(f.calls, "\n"))
+	}
+}
+
+func TestForceStopGivesUpAfterTenSeconds(t *testing.T) {
+	f := &fakeActor{active: map[string]bool{"shop.service": true}}
+
+	_ = f.actor(t).ForceStop(context.Background(), shop)
+
+	shows := 0
+	for _, call := range f.calls {
+		if strings.Contains(call, " show ") {
+			shows++
+		}
+	}
+
+	if shows != 20 || !strings.HasSuffix(f.calls[len(f.calls)-1], "reset-failed -- shop.service shop-queue.service") {
+		t.Errorf("looked %d times, then ran %q", shows, f.calls[len(f.calls)-1])
+	}
+}
+
+const shopPS = `[
+	{"Names": ["shop"], "Image": "ghcr.io/example/shop:4", "Labels": {"PODMAN_SYSTEMD_UNIT": "shop.service"}},
+	{"Names": ["shop-queue"], "Image": "ghcr.io/example/shop:4", "Labels": {"PODMAN_SYSTEMD_UNIT": "shop-queue.service"}},
+	{"Names": ["shop-dev"], "Image": "localhost/shop:dev", "Labels": {"PODMAN_SYSTEMD_UNIT": "shop.service"}},
+	{"Names": ["shop-old"], "Image": "` + "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" + `", "Labels": {"PODMAN_SYSTEMD_UNIT": "shop.service"}},
+	{"Names": ["blog"], "Image": "docker.io/library/ghost:5", "Labels": {"PODMAN_SYSTEMD_UNIT": "blog.service"}},
+	{"Names": ["scratch"], "Image": "docker.io/library/alpine:3", "Labels": {}}
+]`
+
+func TestRedeployPullsThenRestarts(t *testing.T) {
+	f := &fakeActor{ps: shopPS}
+
+	if err := f.actor(t).Redeploy(context.Background(), shop); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"podman ps --all --format json", "podman pull --quiet -- ghcr.io/example/shop:4", "systemctl --user restart -- shop.service"}
+	if strings.Join(f.calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("ran\n%s", strings.Join(f.calls, "\n"))
+	}
+}
+
+func TestRedeployStopsAtAFailedPull(t *testing.T) {
+	f := &fakeActor{ps: strings.Replace(shopPS, "ghcr.io/example/shop:4", "docker.io/library/missing:1", 1)}
+
+	if err := f.actor(t).Redeploy(context.Background(), shop); err == nil || !strings.Contains(err.Error(), "manifest unknown") {
+		t.Errorf("got %v", err)
+	}
+
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "systemctl") {
+			t.Errorf("ran %s after the failed pull", call)
+		}
+	}
+}
+
+func TestRedeployInBackground(t *testing.T) {
+	f := &fakeActor{}
+	app := Resolved{Name: "pods-dev"}
+
+	if err := f.actor(t).RedeployInBackground(context.Background(), app); err != nil {
+		t.Fatal(err)
+	}
+
+	if f.calls[0] != `systemd-run --quiet --collect --no-block --user --unit lpod-redeploy-pods\x2ddev -- /usr/local/bin/lpod pods-dev redeploy --json` {
+		t.Errorf("ran %q", f.calls)
+	}
+
+	a := f.actor(t)
+	a.Executable = ""
+
+	if err := a.RedeployInBackground(context.Background(), app); err != errNoExecutable {
+		t.Errorf("got %v", err)
+	}
+}

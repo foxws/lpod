@@ -759,20 +759,38 @@ calls_like "^podman exec" 0
 
 test_case "APP up and restart act on the main unit, and down stops every service"
 lpod demo up --json && check '.ok'
-calls "systemctl --user start demo-app.service" 1
+calls_like "^systemctl --user start (-- )?demo-app.service$" 1
 lpod demo restart --no-block --json && check '.ok'
-calls "systemctl --user --no-block restart demo-app.service" 1
+calls_like "^systemctl --user --no-block restart (-- )?demo-app.service$" 1
 lpod demo down --json && check '.ok'
-calls "systemctl --user stop demo-app.service demo-valkey.service" 1
+calls_like "^systemctl --user stop (-- )?demo-app.service demo-valkey.service$" 1
 lpod demo down --no-block --json && check '.ok'
-calls "systemctl --user --no-block stop demo-app.service demo-valkey.service" 1
+calls_like "^systemctl --user --no-block stop (-- )?demo-app.service demo-valkey.service$" 1
+
+# lpod in Go reads the application from its Quadlets alone, and refuses an
+# option the action doesn't take, which the bash script ignores...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    calls_like "^podman (ps|stats)" 0
+    forget_calls
+    lpod_status demo up --no-blok --json
+    exited_with 1
+    said "Unknown option: --no-blok"
+    calls_like "^systemctl" 0
+fi
 
 test_case "APP down --force kills every service, and clears its failed state"
 lpod demo down --force --json && check '.ok'
-calls "systemctl --user --no-block stop demo-app.service demo-valkey.service" 1
-calls "systemctl --user kill --signal=SIGKILL demo-app.service demo-valkey.service" 1
-calls "systemctl --user --quiet is-active demo-app.service demo-valkey.service" 1
-calls "systemctl --user reset-failed demo-app.service demo-valkey.service" 1
+calls_like "^systemctl --user --no-block stop (-- )?demo-app.service demo-valkey.service$" 1
+calls_like "^systemctl --user kill --signal=SIGKILL (-- )?demo-app.service demo-valkey.service$" 1
+calls_like "^systemctl --user reset-failed (-- )?demo-app.service demo-valkey.service$" 1
+
+# lpod in Go looks at the units with systemctl show...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    calls "systemctl --user show --property=Id,ActiveState --timestamp=unix -- demo-app.service demo-valkey.service" 1
+else
+    calls "systemctl --user --quiet is-active demo-app.service demo-valkey.service" 1
+fi
+
 lpod_status demo up --force --json
 exited_with 1
 said "--force only works with down."
@@ -790,20 +808,20 @@ calls_like "^(systemctl .*(start|stop|restart)|podman pull)" 0
 test_case "APP up and restart wake an on-demand application that sleeps"
 printf '# lpod-ondemand: {"port": 8000}\n[Socket]\nListenStream=8000\n' > "${XDG_CONFIG_HOME}/systemd/user/demo-ondemand.socket"
 lpod demo up --json && check '.ok'
-calls "systemctl --user start demo-ondemand.service" 1
+calls_like "^systemctl --user start (-- )?demo-ondemand.service$" 1
 lpod demo restart --json && check '.ok'
-calls "systemctl --user restart demo-app.service" 1
+calls_like "^systemctl --user restart (-- )?demo-app.service$" 1
 lpod demo down --json
 forget_calls
 lpod demo restart --json && check '.ok'
-calls "systemctl --user start demo-ondemand.service" 1
-calls_like "^systemctl .*(start|restart) demo-app.service" 0
+calls_like "^systemctl --user start (-- )?demo-ondemand.service$" 1
+calls_like "^systemctl .*(start|restart) (-- )?demo-app.service" 0
 
 test_case "APP redeploy pulls every image from a registry, then restarts the main unit"
 lpod demo redeploy --json && check '.ok'
 calls "podman pull --quiet -- ghcr.io/example/demo:4" 1
 calls "podman pull --quiet -- docker.io/library/valkey:9" 1
-holds "redeploy didn't restart the main unit last" test "$(tail -n 1 "$LPOD_TEST_LOG")" == "systemctl --user restart demo-app.service"
+holds "redeploy didn't restart the main unit last" grep -qE '^systemctl --user restart (-- )?demo-app.service$' <(tail -n 1 "$LPOD_TEST_LOG")
 
 test_case "APP redeploy skips images built on the host, and stops at a failed pull"
 jq 'map(if .Names[0] == "demo-valkey" then .Image = "localhost/valkey:dev" else . end)' "${LPOD_TEST_HOST}/ps.json" > "${WORK}/ps.json"
@@ -821,7 +839,13 @@ calls_like "^systemctl .*restart" 0
 
 test_case "APP redeploy --no-block hands the work to a transient unit"
 lpod demo redeploy --no-block --json && check '.ok'
-calls_like "^systemd-run --quiet --collect --no-block --user --unit lpod-redeploy-demo /.+ demo redeploy --json$" 1
+calls_like "^systemd-run --quiet --collect --no-block --user --unit lpod-redeploy-demo (-- )?/.+ demo redeploy --json$" 1
+
+# lpod in Go runs its own binary there, not the bash script it hands
+# other commands to...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    calls "systemd-run --quiet --collect --no-block --user --unit lpod-redeploy-demo -- ${LPOD} demo redeploy --json" 1
+fi
 calls_like "^(podman pull|systemctl .*restart)" 0
 
 HELLO='{"files": [
@@ -1471,7 +1495,13 @@ else
 fi
 
 lpod evil restart --json && check '.ok'
-calls "systemctl --user restart evil.service" 1
+
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    calls "systemctl --user restart -- --host=evil.service" 1
+else
+    calls "systemctl --user restart evil.service" 1
+fi
+
 holds "--host=evil.service reached a command before --" test "$(sed 's/ -- .*//' "$LPOD_TEST_LOG" | grep -c -- '--host')" -eq 0
 
 # journalctl takes the unit as --unit=NAME, which can't be read as an
