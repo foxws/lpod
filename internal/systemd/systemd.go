@@ -58,6 +58,19 @@ func (c Client) Show(ctx context.Context, units []string, properties ...string) 
 	return parseShow(string(out)), nil
 }
 
+// Act runs "systemctl start", "stop" or "restart" for units, without
+// waiting for systemd to finish the job (--no-block), as Pods doesn't wait
+// over SSH. The unit names come after "--".
+func (c Client) Act(ctx context.Context, action string, units ...string) error {
+	args := append([]string{}, c.Systemctl[1:]...)
+	args = append(args, "--no-block", action, "--")
+	args = append(args, units...)
+
+	_, err := c.Run(ctx, c.Systemctl[0], args...)
+
+	return err
+}
+
 // ByID returns the unit of units with the Id id, or nil.
 func ByID(units []Unit, id string) Unit {
 	for _, unit := range units {

@@ -35,30 +35,33 @@ function inspect_containers {
     done
 }
 
-# Runs "exec [--interactive] [--user USER] [--workdir DIR] NAME COMMAND..."
-# on this machine instead of in the container. Like podman, it only passes
-# stdin on with --interactive, and fails with 125 for the user "ghost"...
+# Runs "exec [--interactive] [--user USER] [--workdir DIR] [--] NAME
+# COMMAND..." on this machine instead of in the container, with the values
+# after their flags or joined to them ("--user=USER"). Like podman, it only
+# passes stdin on with --interactive, and for the user "ghost" fails with
+# 255, which Podman 6.2 gives an error once the exec session is set up...
 function run_exec {
-    local INTERACTIVE=false
+    local INTERACTIVE=false USER_NAME=""
 
     while [ $# -gt 0 ]; do
         case "$1" in
             --interactive) INTERACTIVE=true ;;
-            --user)
-                if [ "$2" == "ghost" ]; then
-                    echo "Error: unable to find user ghost: no matching entries in passwd file" >&2
-
-                    return 125
-                fi
-
-                shift
-                ;;
+            --user) USER_NAME="$2"; shift ;;
+            --user=*) USER_NAME="${1#--user=}" ;;
             --workdir) shift ;;
+            --workdir=*) ;;
+            --) shift; break ;;
             *) break ;;
         esac
 
         shift
     done
+
+    if [ "$USER_NAME" == "ghost" ]; then
+        echo "Error: unable to find user ghost: no matching entries in passwd file" >&2
+
+        return 255
+    fi
 
     shift
 

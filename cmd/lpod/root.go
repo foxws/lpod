@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -29,6 +31,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 	}
 
 	root.SetOut(stdout)
+	root.SetFlagErrorFunc(flagError)
 	root.SetVersionTemplate("lpod {{.Version}}\n")
 	root.AddCommand(newVersion(), newHost(), newAutoUpdate(), newEvents(), newJournal(), newSettings(), newApps(), newApp(), newContainer(), newImage())
 	root.AddCommand(newListings()...)
@@ -95,4 +98,19 @@ func rootful() bool {
 // clients returns the Podman and systemd clients for the host lpod runs on.
 func clients() (podman.Client, systemd.Client) {
 	return podman.New(os.Getenv, runner.Exec), systemd.New(rootful(), runner.Exec)
+}
+
+// unknownFlag finds the flag in pflag's "unknown flag: --tty" and "unknown
+// shorthand flag: 'r' in -rf".
+var unknownFlag = regexp.MustCompile(`^unknown (?:flag: (\S+)|shorthand flag: '.' in (\S+))$`)
+
+// flagError says what was wrong with a command's flags, as the bash script
+// says it, such as "Unknown option: --tty", which Pods shows.
+func flagError(_ *cobra.Command, err error) error {
+	match := unknownFlag.FindStringSubmatch(err.Error())
+	if match == nil {
+		return err
+	}
+
+	return errors.New("Unknown option: " + match[1] + match[2]) //nolint:staticcheck // printed as it is
 }

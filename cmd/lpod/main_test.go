@@ -24,7 +24,7 @@ func TestRunPrintsTheVersion(t *testing.T) {
 }
 
 func TestRunHandsOffWhatIsntPorted(t *testing.T) {
-	for _, args := range [][]string{{}, {"demo", "restart", "--json"}, {"demo", "files", "write", "a.conf", "--stdin", "--json"}, {"demo", "version"}, {"help"}, {"completion"}, {"--help"}} {
+	for _, args := range [][]string{{}, {"demo", "restart", "--json"}, {"demo", "files", "write", "a.conf", "--stdin", "--json"}, {"demo", "version"}, {"container", "demo-app", "pause", "--json"}, {"container", "demo-app", "restart"}, {"container", "demo-app", "exec", "--", "echo", "--json"}, {"help"}, {"completion"}, {"--help"}} {
 		var stdout, stderr bytes.Buffer
 
 		if _, ported := run(context.Background(), args, &stdout, &stderr); ported {
@@ -160,8 +160,12 @@ func TestAsContainerCommand(t *testing.T) {
 		{[]string{"container", "demo-app", "logs", "--lines", "5", "--json"}, []string{"_container", "logs", "--lines", "5", "--json", "--", "demo-app"}},
 		{[]string{"container", "-rf", "stats", "--json"}, []string{"_container", "stats", "--json", "--", "-rf"}},
 		{[]string{"container", "demo-app", "inspect"}, nil},
-		{[]string{"container", "demo-app", "restart", "--json"}, nil},
-		{[]string{"container", "demo-app", "exec", "--json", "--", "true"}, nil},
+		{[]string{"container", "demo-app", "restart", "--json"}, []string{"_container", "restart", "--json", "--", "demo-app"}},
+		{[]string{"container", "-rf", "restart", "--json"}, []string{"_container", "restart", "--json", "--", "-rf"}},
+		{[]string{"container", "demo-app", "exec", "--user", "www-data", "--json", "--", "sh", "-c", "exit 3"}, []string{"_container", "exec", "--user", "www-data", "--json", "--", "demo-app", "sh", "-c", "exit 3"}},
+		{[]string{"container", "demo-app", "exec", "--json"}, []string{"_container", "exec", "--json", "--", "demo-app"}},
+		{[]string{"container", "demo-app", "exec", "--", "echo", "--json"}, nil},
+		{[]string{"container", "demo-app", "pause", "--json"}, nil},
 		{[]string{"container", "demo-app", "logs", "--json", "--", "x"}, nil},
 		{[]string{"containers", "demo-app", "inspect", "--json"}, nil},
 		{[]string{"container", "inspect", "--json"}, nil},
@@ -172,6 +176,19 @@ func TestAsContainerCommand(t *testing.T) {
 
 		if ok != (c.want != nil) || (ok && strings.Join(got, " ") != strings.Join(c.want, " ")) {
 			t.Errorf("asContainerCommand(%q) = %q, %v, want %q", c.args, got, ok, c.want)
+		}
+	}
+}
+
+func TestUnknownFlagsAreReportedAsTheBashScriptDoes(t *testing.T) {
+	for args, want := range map[string]string{
+		"container demo-app exec --tty --json -- true": "Unknown option: --tty\n",
+		"events -x --json": "Unknown option: -x\n",
+	} {
+		var stdout, stderr bytes.Buffer
+
+		if code, _ := run(context.Background(), strings.Fields(args), &stdout, &stderr); code != 1 || stderr.String() != want {
+			t.Errorf("%s: got %d and %q, want %q", args, code, stderr.String(), want)
 		}
 	}
 }

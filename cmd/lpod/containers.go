@@ -17,21 +17,44 @@ import (
 // --json" runs as, such as "lpod _container inspect --json -- NAME".
 const containerCommand = "_container"
 
-// containerActions are the actions of "lpod container NAME ACTION --json"
-// lpod answers in Go. The others, which change the container, are still
-// the bash script's.
-var containerActions = []string{"inspect", "logs", "stats"}
+// containerActions are the actions of "lpod container NAME ACTION --json",
+// which lpod answers in Go.
+var containerActions = []string{"inspect", "logs", "stats", "start", "stop", "restart", "exec"}
 
 // asContainerCommand returns args as the hidden container command when
-// they're "container NAME ACTION ... --json" with an action lpod answers in
-// Go. NAME goes last, after "--", so a name that starts with "-" isn't read
-// as a flag.
+// they're "container NAME ACTION ... --json". NAME comes after "--", so a
+// name that starts with "-" isn't read as a flag: last, or for exec, first
+// of the command's words, as in "lpod _container exec --json -- NAME sh".
 func asContainerCommand(args []string) ([]string, bool) {
-	if len(args) < 3 || args[0] != "container" || !slices.Contains(containerActions, args[2]) || !slices.Contains(args, "--json") || slices.Contains(args[3:], "--") {
+	if len(args) < 3 || args[0] != "container" || !slices.Contains(containerActions, args[2]) {
 		return args, false
 	}
 
-	translated := append([]string{containerCommand, args[2]}, args[3:]...)
+	rest := args[3:]
+	dashes := slices.Index(rest, "--")
+
+	// The words after exec's "--" are the command's, and --json is lpod's
+	// before them...
+	flags := rest
+	if dashes >= 0 {
+		flags = rest[:dashes]
+	}
+
+	if !slices.Contains(flags, "--json") {
+		return args, false
+	}
+
+	translated := append([]string{containerCommand, args[2]}, flags...)
+
+	switch {
+	case args[2] == "exec" && dashes >= 0:
+		translated = append(translated, "--", args[1])
+
+		return append(translated, rest[dashes+1:]...), true
+	case dashes >= 0:
+		// Only exec takes a command...
+		return args, false
+	}
 
 	return append(translated, "--", args[1]), true
 }
@@ -106,7 +129,60 @@ func newContainer() *cobra.Command {
 	}
 
 	stats.Flags().Bool("json", false, "print them as JSON, which is the only way it prints them")
-	container.AddCommand(inspect, logs, stats)
+	container.AddCommand(inspect, logs, stats, newContainerExec())
+
+	for _, action := range []string{"start", "stop", "restart"} {
+		container.AddCommand(newContainerAct(action))
+	}
 
 	return container
+}
+
+// newContainerAct returns "lpod container NAME start|stop|restart --json".
+func newContainerAct(action string) *cobra.Command {
+	command := &cobra.Command{
+		Use:   action + " NAME --json",
+		Short: "Run " + action + " on a container, through its unit when Quadlet runs it, without waiting",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := containers.Act(cmd.Context(), containerSources(), args[0], action); err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	command.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+
+	return command
+}
+
+// newContainerExec returns "lpod container NAME exec [--stdin] [--user
+// USER] [--workdir DIR] --json -- COMMAND [ARG...]".
+func newContainerExec() *cobra.Command {
+	var options containers.ExecOptions
+
+	command := &cobra.Command{
+		Use:   "exec NAME COMMAND [ARG...] --json",
+		Short: "Run a command in a running container, and show its exit code and output",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			podmanClient, _ := clients()
+
+			payload, err := containers.Exec(cmd.Context(), podmanClient, args[0], args[1:], options, cmd.InOrStdin())
+			if err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), payload)
+		},
+	}
+
+	command.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	command.Flags().BoolVar(&options.Stdin, "stdin", false, "pass lpod's input on to the command, such as a password")
+	command.Flags().StringVar(&options.User, "user", "", "run it as this user")
+	command.Flags().StringVar(&options.Workdir, "workdir", "", "run it in this directory")
+
+	return command
 }

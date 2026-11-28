@@ -1,8 +1,10 @@
 package podman
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -366,5 +368,63 @@ func TestPrune(t *testing.T) {
 
 	if removed, err := (Client{Binary: "podman", Run: answer("podman network prune --force", "")}).Prune(context.Background(), "network"); err != nil || len(removed) != 0 {
 		t.Errorf("got %q and %v, want nothing", removed, err)
+	}
+}
+
+func TestIsExecError(t *testing.T) {
+	cases := []struct {
+		code   int
+		stderr string
+		want   bool
+	}{
+		{125, "", true},
+		{255, "Error: unable to find user ghost: no matching entries in passwd file\n", true},
+		{255, "warning: x\nError: workdir \"/nope\" does not exist\n", true},
+		{255, "ssh: connect to host db port 22: Connection refused\n", false},
+		{255, "Error: in the middle\nthen the command went on\n", false},
+		{1, "Error: the command's own\n", false},
+		{0, "", false},
+	}
+
+	for _, c := range cases {
+		if got := IsExecError(c.code, c.stderr); got != c.want {
+			t.Errorf("IsExecError(%d, %q) = %v, want %v", c.code, c.stderr, got, c.want)
+		}
+	}
+}
+
+func TestAct(t *testing.T) {
+	client := Client{Binary: "podman", Run: answer("podman restart -- scratch", "scratch\n")}
+
+	if err := client.Act(context.Background(), "restart", "scratch"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestExec(t *testing.T) {
+	var call string
+	var gotStdin io.Reader
+
+	client := Client{Binary: "podman", Stream: func(_ context.Context, stdin io.Reader, stdout, _ io.Writer, name string, args ...string) (int, error) {
+		call, gotStdin = strings.Join(append([]string{name}, args...), " "), stdin
+		_, _ = io.WriteString(stdout, "out")
+
+		return 3, nil
+	}}
+
+	var stdout bytes.Buffer
+	stdin := strings.NewReader("p4ss")
+
+	code, err := client.Exec(context.Background(), Exec{Container: "demo-app", Command: []string{"sh", "-c", "exit 3"}, User: "-x", Workdir: "/app", Interactive: true}, stdin, &stdout, io.Discard)
+	if err != nil || code != 3 || stdout.String() != "out" || gotStdin != stdin {
+		t.Errorf("got %d, %v and %q", code, err, stdout.String())
+	}
+
+	if call != "podman exec --interactive --user=-x --workdir=/app -- demo-app sh -c exit 3" {
+		t.Errorf("ran %q", call)
+	}
+
+	if _, _ = client.Exec(context.Background(), Exec{Container: "demo-app", Command: []string{"true"}}, stdin, io.Discard, io.Discard); call != "podman exec -- demo-app true" || gotStdin != nil {
+		t.Errorf("ran %q with stdin %v, want no stdin", call, gotStdin)
 	}
 }

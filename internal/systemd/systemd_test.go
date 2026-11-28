@@ -130,3 +130,16 @@ func TestUnitDir(t *testing.T) {
 		t.Errorf("got %s with XDG_CONFIG_HOME", got)
 	}
 }
+
+func TestAct(t *testing.T) {
+	var call string
+	client := New(false, func(_ context.Context, name string, args ...string) ([]byte, error) {
+		call = strings.Join(append([]string{name}, args...), " ")
+
+		return nil, nil
+	})
+
+	if err := client.Act(context.Background(), "stop", "demo-app.service", "--host=evil.service"); err != nil || call != "systemctl --user --no-block stop -- demo-app.service --host=evil.service" {
+		t.Errorf("ran %q, %v", call, err)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 )
@@ -48,6 +49,29 @@ func Combined(ctx context.Context, name string, args ...string) ([]byte, error) 
 	}
 
 	return out.Bytes(), nil
+}
+
+// StreamFunc runs name with args, with stdin as its input (none when it's
+// nil) and its output written to stdout and stderr as it comes. It returns
+// the command's exit code, and an error only when the command couldn't run.
+type StreamFunc func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) (int, error)
+
+// Stream runs the command on the host, for a command whose input and output
+// are the user's, such as "podman exec".
+func Stream(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) (int, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+
+	err := cmd.Run()
+
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() >= 0 {
+		return exit.ExitCode(), nil
+	} else if err != nil {
+		return 0, fmt.Errorf("%s: %w", name, err)
+	}
+
+	return 0, nil
 }
 
 // failure describes a command that failed, with the last line it printed on

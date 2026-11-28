@@ -681,15 +681,22 @@ test_case "container NAME start|stop|restart goes through the container's unit, 
 for ACTION in start stop restart; do
     forget_calls
     lpod container demo-app "$ACTION" --json && check '.ok'
-    calls "systemctl --user --no-block ${ACTION} demo-app.service" 1
+    calls_like "^systemctl --user --no-block ${ACTION} (-- )?demo-app.service$" 1
     calls_like "^podman (start|stop|restart)" 0
 done
 
 test_case "container NAME start|stop|restart runs podman for a container without a unit, by name or ID"
 lpod container scratch start --json && check '.ok'
-calls "podman start scratch" 1
+calls_like "^podman start (-- )?scratch$" 1
 lpod container 444444444444 stop --json && check '.ok'
-calls "podman stop 444444444444" 1
+
+# lpod in Go acts on the container it found, by its name, after --...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    calls "podman stop -- scratch" 1
+else
+    calls "podman stop 444444444444" 1
+fi
+
 calls_like "^systemctl .*(start|stop|restart)" 0
 
 test_case "container NAME refuses an unknown container or action"
@@ -706,7 +713,17 @@ lpod container demo-app exec --json -- sh -c 'echo out; echo err >&2; exit 3'
 check '. == {"contract": 1, "exit_code": 3, "stdout": "out\n", "stderr": "err\n"}'
 keeps_contract container-exec '.'
 lpod container demo-app exec --user www-data --workdir /app --json -- true && check '.exit_code == 0'
-calls "podman exec --user www-data --workdir /app demo-app true" 1
+
+# lpod in Go joins the values to their flags, and passes the container
+# after --...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    calls "podman exec --user=www-data --workdir=/app -- demo-app true" 1
+    lpod container demo-app exec --user -x --json -- true && check '.exit_code == 0'
+    calls "podman exec --user=-x -- demo-app true" 1
+else
+    calls "podman exec --user www-data --workdir /app demo-app true" 1
+fi
+
 lpod container demo-app exec --json -- sh -c 'head -c 70000 /dev/zero | tr "\0" a'
 check '(.stdout | length) == 65536'
 lpod_status container demo-app exec --user ghost --json -- true
@@ -714,10 +731,15 @@ exited_with 1
 said "unable to find user ghost"
 holds "a failed exec printed JSON" test -z "$OUTPUT"
 
+# A command that exits with 255 is the command's, unless Podman's "Error: "
+# line ends its stderr...
+lpod container demo-app exec --json -- sh -c 'echo "Error: not podman" >&2; echo done >&2; exit 255'
+check '.exit_code == 255 and .stderr == "Error: not podman\ndone\n"'
+
 test_case "container NAME exec only passes stdin on with --stdin"
 lpod container demo-app exec --stdin --json -- cat < <(printf 'p4ss')
 check '.stdout == "p4ss"'
-calls "podman exec --interactive demo-app cat" 1
+calls_like "^podman exec --interactive (-- )?demo-app cat$" 1
 calls_like "p4ss" 0
 lpod container demo-app exec --json -- cat < <(printf 'p4ss')
 check '.stdout == ""'

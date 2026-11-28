@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -57,5 +58,28 @@ func TestCombinedSaysWhyACommandFailed(t *testing.T) {
 
 	if err == nil || err.Error() != "sh -c: Error: no such container" {
 		t.Errorf("got %v, want the last line it printed", err)
+	}
+}
+
+func TestStreamPassesStdinAndReturnsTheExitCode(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+
+	code, err := Stream(context.Background(), strings.NewReader("p4ss"), &stdout, &stderr, "sh", "-c", "cat; echo err >&2; exit 3")
+	if err != nil || code != 3 || stdout.String() != "p4ss" || stderr.String() != "err\n" {
+		t.Errorf("got %d, %v, %q and %q", code, err, stdout.String(), stderr.String())
+	}
+}
+
+func TestStreamWithoutStdinReadsNothing(t *testing.T) {
+	var stdout bytes.Buffer
+
+	if code, err := Stream(context.Background(), nil, &stdout, &bytes.Buffer{}, "cat"); err != nil || code != 0 || stdout.Len() != 0 {
+		t.Errorf("got %d, %v and %q", code, err, stdout.String())
+	}
+}
+
+func TestStreamFailsWhenTheCommandIsMissing(t *testing.T) {
+	if _, err := Stream(context.Background(), nil, &bytes.Buffer{}, &bytes.Buffer{}, "lpod-no-such-command"); err == nil {
+		t.Error("got no error")
 	}
 }
