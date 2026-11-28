@@ -358,6 +358,76 @@ type AppStatus struct {
 	Application ApplicationDetail `json:"application"`
 }
 
+// AppFiles is what "lpod APP files --json" prints (app-files.json).
+type AppFiles struct {
+	Contract int       `json:"contract"`
+	Files    []AppFile `json:"files"`
+}
+
+// AppFile is a Quadlet of an application, or one of its drop-ins, named
+// as "QUADLET.d/NAME.conf".
+type AppFile struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+// AppTimers is what "lpod APP timers --json" prints (app-timers.json).
+type AppTimers struct {
+	Contract int        `json:"contract"`
+	Timers   []AppTimer `json:"timers"`
+}
+
+// AppTimer is a timer "lpod APP timers set" wrote, which starts the
+// service of one of the application's containers, with its state.
+type AppTimer struct {
+	Name string `json:"name"`
+	// Unit is the timer, "APP-NAME.timer".
+	Unit      string `json:"unit"`
+	Container string `json:"container"`
+	Service   string `json:"service"`
+	// OnCalendar, Persistent, RandomizedDelaySec and TimeoutStartSec are
+	// the [Timer] and [Service] directives of the same name it was set
+	// with. The last three are null when they weren't.
+	OnCalendar         []string `json:"on_calendar"`
+	Persistent         *bool    `json:"persistent"`
+	RandomizedDelaySec *string  `json:"randomized_delay_sec"`
+	TimeoutStartSec    *string  `json:"timeout_start_sec"`
+	// Enabled says whether the timer is active, and Running whether its
+	// service is.
+	Enabled bool `json:"enabled"`
+	Running bool `json:"running"`
+	NextRun Time `json:"next_run"`
+	LastRun Time `json:"last_run"`
+	// LastResult is the service's Result after its last run, such as
+	// "success", and null while it runs or before it ran.
+	LastResult *string `json:"last_result"`
+}
+
+// AppRoutes is what "lpod APP routes --json" prints (app-routes.json).
+type AppRoutes struct {
+	Contract int        `json:"contract"`
+	Routes   []AppRoute `json:"routes"`
+}
+
+// AppRoute is a hostname the Pods proxy sends to a container of the
+// application, as "lpod APP routes set" stored it.
+type AppRoute struct {
+	Role string `json:"role"`
+	Host string `json:"host"`
+	// Upstream is the container and port, such as "systemd-hello:8000".
+	Upstream string `json:"upstream"`
+	Main     bool   `json:"main"`
+	// Via is "main" for a route that goes where the main route goes, or
+	// null.
+	Via *string `json:"via"`
+	// Target is where the proxy really sends it: the socket on the host of
+	// an on-demand application for its main route, so a request wakes it,
+	// or else Upstream. It's null for a route via a main route that isn't
+	// there.
+	Target *string `json:"target"`
+}
+
 // ApplicationDetail is an Application with what "APP status" adds. Go
 // writes the fields of the embedded Application as its own.
 type ApplicationDetail struct {

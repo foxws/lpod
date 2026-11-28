@@ -1,0 +1,151 @@
+package applications
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/foxws/lpod/internal/contract"
+	"github.com/foxws/lpod/internal/journal"
+	"github.com/foxws/lpod/internal/podman"
+)
+
+// Resolved is an application found from its Quadlets alone, for the
+// commands that don't show its state, such as "lpod APP files". Unlike
+// Find, it doesn't wait for "podman stats".
+type Resolved struct {
+	Name string
+	// Quadlets are the application's Quadlets, in the order of "podman
+	// quadlet list".
+	Quadlets []podman.Quadlet
+	// Services are the units of its containers, pods and kubes.
+	Services []string
+}
+
+// Resolve finds the application name, which is an application or one of
+// its Quadlets without the extension, as Find takes it.
+func Resolve(ctx context.Context, client podman.Client, name string) (Resolved, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	quadlets, err := client.Quadlets(ctx)
+	if err != nil {
+		return Resolved{}, err
+	}
+
+	return resolve(quadlets, name)
+}
+
+// resolve is Resolve for the installed quadlets.
+func resolve(quadlets []podman.Quadlet, name string) (Resolved, error) {
+	found := Resolved{}
+
+	for _, quadlet := range quadlets {
+		if quadlet.Application() == name || quadlet.Base() == name {
+			found.Name = quadlet.Application()
+
+			break
+		}
+	}
+
+	if found.Name == "" {
+		return Resolved{}, fmt.Errorf("No application or Quadlet named %s is installed.", name) //nolint:staticcheck // printed as it is
+	}
+
+	for _, quadlet := range quadlets {
+		if quadlet.Application() == found.Name {
+			found.Quadlets = append(found.Quadlets, quadlet)
+		}
+	}
+
+	// The services go by type, as Find has them...
+	for _, ext := range []string{"container", "pod", "kube"} {
+		for _, quadlet := range found.Quadlets {
+			if quadlet.Ext() == ext {
+				found.Services = append(found.Services, quadlet.UnitName)
+			}
+		}
+	}
+
+	if len(found.Services) == 0 {
+		return Resolved{}, fmt.Errorf("%s has no container, pod or kube Quadlet.", found.Name) //nolint:staticcheck // printed as it is
+	}
+
+	return found, nil
+}
+
+// Files are the application's Quadlets, each followed by its drop-ins from
+// the "NAME.d" directory next to it, which "lpod APP files write" writes,
+// for "lpod APP files --json". The drop-ins Quadlet reads from elsewhere,
+// such as a "container.d" every container shares, aren't the
+// application's own, so they're left out.
+func (r Resolved) Files() ([]contract.AppFile, error) {
+	files := []contract.AppFile{}
+
+	for _, quadlet := range r.Quadlets {
+		content, err := os.ReadFile(quadlet.Path)
+		if err != nil {
+			return nil, err
+		}
+
+		files = append(files, contract.AppFile{Name: quadlet.Name, Path: quadlet.Path, Content: string(content)})
+
+		dir := filepath.Join(filepath.Dir(quadlet.Path), quadlet.Name+".d")
+
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+
+		// ReadDir sorts by name, as the shell sorts a glob...
+		for _, entry := range entries {
+			path := filepath.Join(dir, entry.Name())
+			if !strings.HasSuffix(entry.Name(), ".conf") || !isFile(path) {
+				continue
+			}
+
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+
+			files = append(files, contract.AppFile{Name: quadlet.Name + ".d/" + entry.Name(), Path: path, Content: string(content)})
+		}
+	}
+
+	return files, nil
+}
+
+// isFile says whether path is a regular file, after following a symlink.
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+
+	return err == nil && info.Mode().IsRegular()
+}
+
+// Logs reads the journal of the application's services, for "lpod APP
+// logs --json".
+func (r Resolved) Logs(ctx context.Context, reader journal.Reader, options journal.Options) (contract.Journal, error) {
+	args, err := options.Args()
+	if err != nil {
+		return contract.Journal{}, err
+	}
+
+	units := make([]string, 0, len(r.Services))
+	for _, service := range r.Services {
+		units = append(units, "--unit="+service)
+	}
+
+	entries, err := reader.Read(ctx, append(units, args...)...)
+	if err != nil {
+		return contract.Journal{}, err
+	}
+
+	return contract.Journal{Contract: contract.Current, Entries: entries}, nil
+}
