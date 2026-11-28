@@ -1,0 +1,200 @@
+package applications
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/foxws/lpod/internal/images"
+	"github.com/foxws/lpod/internal/ondemand"
+	"github.com/foxws/lpod/internal/podman"
+	"github.com/foxws/lpod/internal/systemd"
+)
+
+// actTimeout is how long an action waits for systemd: a unit can take a
+// while to start, such as one that pulls its image first.
+const actTimeout = 15 * time.Minute
+
+// forceWait is how long "down --force" waits for the units to go down after
+// killing them, and forcePoll how often it looks.
+const (
+	forceWait = 10 * time.Second
+	forcePoll = 500 * time.Millisecond
+)
+
+// Actor runs the actions of an application: "lpod APP up|down|restart|
+// redeploy".
+type Actor struct {
+	Podman  podman.Client
+	Systemd systemd.Client
+	// UnitDir is where the on-demand socket is (systemd.UnitDir).
+	UnitDir string
+	// Executable is lpod's own path, which the transient unit of "redeploy
+	// --no-block" runs.
+	Executable string
+	// Sleep waits between the looks of "down --force". It's time.Sleep
+	// when it's nil.
+	Sleep func(time.Duration)
+}
+
+// Start starts the application app's main unit, for "lpod APP up". An
+// on-demand application's main unit has StopWhenUnneeded=yes, so started on
+// its own it would stop again right away: its proxy starts instead, which
+// needs the app and keeps it up until the idle timeout passes, as a
+// connection would. With wait, it waits for systemd.
+func (a Actor) Start(ctx context.Context, app Resolved, wait bool) error {
+	ctx, cancel := context.WithTimeout(ctx, actTimeout)
+	defer cancel()
+
+	return a.startMain(ctx, app, "start", wait)
+}
+
+// Restart restarts the application app's main unit, for "lpod APP
+// restart". An on-demand application that sleeps is woken instead, as Start
+// wakes it, and one that's awake restarts.
+func (a Actor) Restart(ctx context.Context, app Resolved, wait bool) error {
+	ctx, cancel := context.WithTimeout(ctx, actTimeout)
+	defer cancel()
+
+	return a.startMain(ctx, app, "restart", wait)
+}
+
+// startMain starts or restarts the main unit, or the on-demand proxy.
+func (a Actor) startMain(ctx context.Context, app Resolved, action string, wait bool) error {
+	settings, err := ondemand.Read(a.UnitDir, app.Name)
+	if err != nil {
+		return err
+	}
+
+	if settings != nil {
+		awake := false
+
+		if action == "restart" {
+			states, err := a.Systemd.Show(ctx, []string{app.Main}, "ActiveState")
+			if err != nil {
+				return err
+			}
+
+			awake = systemd.Active(states, app.Main)
+		}
+
+		if !awake {
+			return a.Systemd.Act(ctx, "start", wait, ondemand.ProxyUnit(app.Name))
+		}
+	}
+
+	return a.Systemd.Act(ctx, action, wait, app.Main)
+}
+
+// Stop stops every service of the application app, for "lpod APP down",
+// not only the main one, since the others don't always stop with it.
+func (a Actor) Stop(ctx context.Context, app Resolved, wait bool) error {
+	ctx, cancel := context.WithTimeout(ctx, actTimeout)
+	defer cancel()
+
+	return a.Systemd.Act(ctx, "stop", wait, app.Services...)
+}
+
+// ForceStop stops every service of the application app right away, for
+// "lpod APP down --force": for one stuck starting, in a restart loop or
+// slow to shut down. It queues the stop, so Restart= doesn't start them
+// again, kills what's left with SIGKILL, waits up to forceWait for them to
+// go down, and clears their failed state and start limit.
+func (a Actor) ForceStop(ctx context.Context, app Resolved) error {
+	ctx, cancel := context.WithTimeout(ctx, actTimeout)
+	defer cancel()
+
+	if err := a.Systemd.Act(ctx, "stop", false, app.Services...); err != nil {
+		return err
+	}
+
+	// A unit that already stopped has nothing to kill...
+	_ = a.Systemd.Kill(ctx, "SIGKILL", app.Services...)
+
+	sleep := a.Sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+
+	for waited := time.Duration(0); waited < forceWait; waited += forcePoll {
+		states, err := a.Systemd.Show(ctx, app.Services, "ActiveState")
+		if err != nil || !slices.ContainsFunc(app.Services, func(unit string) bool { return systemd.Active(states, unit) }) {
+			break
+		}
+
+		sleep(forcePoll)
+	}
+
+	// A unit that never failed has no state to clear...
+	_ = a.Systemd.ResetFailed(ctx, app.Services...)
+
+	return nil
+}
+
+// Redeploy pulls every image the application app's containers run, and
+// then restarts its main unit, for "lpod APP redeploy". It stops at the
+// first pull that fails, before restarting anything.
+func (a Actor) Redeploy(ctx context.Context, app Resolved) error {
+	psCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	containers, err := a.Podman.Containers(psCtx)
+	if err != nil {
+		return err
+	}
+
+	for _, image := range RedeployImages(app, containers) {
+		if err := images.Pull(ctx, a.Podman, image); err != nil {
+			return err
+		}
+	}
+
+	return a.Restart(ctx, app, true)
+}
+
+// RedeployImages are the images the application's containers run that a
+// registry has: not the ones built on the host ("localhost/..."), which
+// only a restart picks up, nor an image a container was created from by its
+// ID, which has no name to pull.
+func RedeployImages(app Resolved, containers []podman.Container) []string {
+	var pulled []string
+
+	for _, container := range containers {
+		image := container.Image
+
+		if !slices.Contains(app.Services, container.Unit()) || container.Unit() == "" || strings.HasPrefix(image, "localhost/") || images.ValidReference(image) != nil || slices.Contains(pulled, image) {
+			continue
+		}
+
+		pulled = append(pulled, image)
+	}
+
+	slices.Sort(pulled)
+
+	return pulled
+}
+
+// errNoExecutable is the message when lpod can't find its own path.
+var errNoExecutable = errors.New("lpod can't find its own path to run redeploy in the background.") //nolint:staticcheck // printed as it is
+
+// RedeployUnit is the transient unit "lpod APP redeploy --no-block" runs
+// in, whose journal has what it did.
+func RedeployUnit(app string) string {
+	return "lpod-redeploy-" + systemd.Escape(app)
+}
+
+// RedeployInBackground hands "lpod APP redeploy" to a transient unit, for
+// "lpod APP redeploy --no-block": pulling can take longer than a web
+// request waits.
+func (a Actor) RedeployInBackground(ctx context.Context, app Resolved) error {
+	if a.Executable == "" {
+		return errNoExecutable
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	return a.Systemd.RunTransient(ctx, RedeployUnit(app.Name), a.Executable, app.Name, "redeploy", "--json")
+}

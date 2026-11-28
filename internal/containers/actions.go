@@ -30,7 +30,7 @@ func Act(ctx context.Context, sources Sources, name, action string) error {
 	}
 
 	if container.Quadlet != nil {
-		return sources.Systemd.Act(ctx, action, container.Quadlet.UnitName)
+		return sources.Systemd.Act(ctx, action, false, container.Quadlet.UnitName)
 	}
 
 	return sources.Podman.Act(ctx, action, container.Summary.Name)
