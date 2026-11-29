@@ -1,0 +1,177 @@
+package suspend
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+var now = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+
+// quiet is an application that started an hour ago, last visited 20
+// minutes ago, with a quiet time of 15 minutes and both workers running.
+func quiet() Host {
+	return Host{
+		Now:        now,
+		MainActive: true,
+		MainSince:  now.Add(-time.Hour),
+		Running:    []string{"shop-horizon", "shop-vite"},
+		LastVisit:  now.Add(-20 * time.Minute),
+		After:      15 * time.Minute,
+	}
+}
+
+func TestDecide(t *testing.T) {
+	yes, no := true, false
+
+	cases := []struct {
+		name   string
+		change func(*Host)
+		want   Decision
+	}{
+		{"quiet, without an idle command", func(*Host) {}, Decision{Pause, []string{"shop-horizon", "shop-vite"}, "no visit for 15m0s"}},
+		{"the application isn't running", func(h *Host) { h.MainActive = false }, Decision{Keep, []string{}, "the application isn't running"}},
+		{"paused, and a visit since", func(h *Host) {
+			h.Paused, h.PausedAt, h.LastVisit = []string{"shop-horizon"}, now.Add(-10*time.Minute), now.Add(-time.Minute)
+		},
+			Decision{Wake, []string{"shop-horizon"}, "a visit since they were paused"}},
+		{"paused, and no visit since", func(h *Host) { h.Paused, h.PausedAt = []string{"shop-horizon"}, now.Add(-10*time.Minute) },
+			Decision{Keep, []string{}, "still quiet"}},
+		{"none of the containers runs", func(h *Host) { h.Running = nil }, Decision{Keep, []string{}, "none of the containers runs"}},
+		{"a visit a while ago, but less than After", func(h *Host) { h.LastVisit = now.Add(-5 * time.Minute) }, Decision{Keep, []string{}, "a visit 5m0s ago"}},
+		{"started less than After ago, without a visit", func(h *Host) { h.MainSince, h.LastVisit = now.Add(-2*time.Minute), time.Time{} },
+			Decision{Keep, []string{}, "started 2m0s ago"}},
+		{"started after the last visit", func(h *Host) { h.MainSince, h.LastVisit = now.Add(-30*time.Second), now.Add(-time.Hour) },
+			Decision{Keep, []string{}, "started 30s ago"}},
+		{"quiet, with an idle command that hasn't answered", func(h *Host) { h.HasIdleCommand = true },
+			Decision{CheckIdle, []string{}, "quiet, so the idle command says whether there's work left"}},
+		{"quiet, and the idle command says there's work", func(h *Host) { h.HasIdleCommand, h.Idle, h.IdleReason = true, &no, "queue: 3 jobs on default" },
+			Decision{Keep, []string{}, "work in progress: queue: 3 jobs on default"}},
+		{"quiet, and the idle command says there's none", func(h *Host) { h.HasIdleCommand, h.Idle = true, &yes },
+			Decision{Pause, []string{"shop-horizon", "shop-vite"}, "no visit for 15m0s"}},
+		{"only the containers that run pause", func(h *Host) { h.Running = []string{"shop-vite"} }, Decision{Pause, []string{"shop-vite"}, "no visit for 15m0s"}},
+	}
+
+	for _, c := range cases {
+		h := quiet()
+		c.change(&h)
+
+		got := Decide(h)
+		if got.Action != c.want.Action || strings.Join(got.Containers, " ") != strings.Join(c.want.Containers, " ") || got.Reason != c.want.Reason {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestStateRecordsWhatItPausedAndForgetsItOnWake(t *testing.T) {
+	path := StatePath(t.TempDir(), "shop")
+
+	state, err := LoadState(path)
+	if err != nil || len(state.Paused) != 0 {
+		t.Fatalf("got %+v, %v before the first run", state, err)
+	}
+
+	state = state.Record(Decision{Pause, []string{"shop-horizon"}, "no visit for 15m0s"}, now)
+	if err := state.Save(path); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := LoadState(path)
+	if err != nil || strings.Join(loaded.Paused, " ") != "shop-horizon" || !loaded.PausedAt.Equal(now) || loaded.Last.Action != Pause {
+		t.Errorf("got %+v, %v", loaded, err)
+	}
+
+	// Keeping changes only the last decision...
+	kept := loaded.Record(Decision{Keep, []string{}, "still quiet"}, now.Add(time.Minute))
+	if strings.Join(kept.Paused, " ") != "shop-horizon" || kept.Last.Reason != "still quiet" {
+		t.Errorf("got %+v", kept)
+	}
+
+	woken := kept.Record(Decision{Wake, []string{"shop-horizon"}, "a visit"}, now.Add(2*time.Minute))
+	if len(woken.Paused) != 0 || !woken.PausedAt.IsZero() {
+		t.Errorf("got %+v", woken)
+	}
+
+	if err := Clear(path); err != nil {
+		t.Fatal(err)
+	}
+
+	if cleared, _ := LoadState(path); len(cleared.Paused) != 0 || cleared.Last != nil {
+		t.Errorf("got %+v after clearing", cleared)
+	}
+
+	if err := Clear(path); err != nil {
+		t.Errorf("clearing twice: %v", err)
+	}
+}
+
+func TestStateDir(t *testing.T) {
+	getenv := func(name string) string {
+		return map[string]string{"HOME": "/home/blue", "XDG_STATE_HOME": "relative"}[name]
+	}
+
+	if got := StateDir(false, getenv); got != "/home/blue/.local/state/lpod/suspend" {
+		t.Errorf("got %s", got)
+	}
+
+	if got := StateDir(true, getenv); got != "/var/lib/lpod/suspend" {
+		t.Errorf("got %s as root", got)
+	}
+
+	if got := StatePath("/s", "shop"); got != filepath.Join("/s", "shop.json") {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestParseDuration(t *testing.T) {
+	for s, want := range map[string]time.Duration{"15min": 15 * time.Minute, "1h 30min": 90 * time.Minute, "90s": 90 * time.Second, "2d": 48 * time.Hour, "1m": time.Minute} {
+		if got, err := ParseDuration(s); err != nil || got != want {
+			t.Errorf("ParseDuration(%q) = %v, %v", s, got, err)
+		}
+	}
+
+	for _, s := range []string{"", "30s", "31d", "15", "15 min", "-5min", "1h; rm", "a b c d e"} {
+		if _, err := ParseDuration(s); err == nil {
+			t.Errorf("ParseDuration(%q) took it", s)
+		}
+	}
+}
+
+func TestCheck(t *testing.T) {
+	containers := []string{"shop", "shop-db", "shop-horizon", "shop-vite"}
+	good := func() Settings {
+		return Settings{Containers: []string{"shop-horizon", "shop-vite"}, After: "15min", IdleCommand: &IdleCommand{Container: "shop-horizon", Command: "php artisan podman:idle"}, Visits: "/home/blue/.local/share/pods-proxy/visits/shop.log"}
+	}
+
+	if err := good().Check(containers, "shop"); err != nil {
+		t.Fatal(err)
+	}
+
+	for want, change := range map[string]func(*Settings){
+		"containers names the containers that may pause": func(s *Settings) { s.Containers = nil },
+		"ghost isn't a container Quadlet":                func(s *Settings) { s.Containers = []string{"ghost"} },
+		"--all isn't a container Quadlet":                func(s *Settings) { s.Containers = []string{"--all"} },
+		"shop is the application's main container":       func(s *Settings) { s.Containers = []string{"shop"} },
+		"shop-vite is in containers twice":               func(s *Settings) { s.Containers = []string{"shop-vite", "shop-vite"} },
+		"after is a time span":                           func(s *Settings) { s.After = "soon" },
+		"ghost, the idle command's container":            func(s *Settings) { s.IdleCommand.Container = "ghost" },
+		"The idle command is one line":                   func(s *Settings) { s.IdleCommand.Command = "true\nrm -rf /" },
+		"visits is the absolute path":                    func(s *Settings) { s.Visits = "visits/shop.log" },
+	} {
+		s := good()
+		change(&s)
+
+		if err := s.Check(containers, "shop"); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+
+	// Without an idle command, quiet only means no visits...
+	s := good()
+	s.IdleCommand = nil
+
+	if err := s.Check(containers, "shop"); err != nil {
+		t.Error(err)
+	}
+}
