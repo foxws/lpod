@@ -105,6 +105,10 @@ func TestIsPorted(t *testing.T) {
 		{[]string{"auto-update", "--json"}, true},
 		{[]string{"auto-update", "--dry-run"}, false},
 		{[]string{"secrets", "--json"}, true},
+		{[]string{"self-update"}, true},
+		{[]string{"self-update", "v4.3.0", "--json"}, true},
+		{[]string{"self-upgrade", "main"}, true},
+		{[]string{"upgrade", "--json"}, true},
 		{[]string{"secrets"}, false},
 		{[]string{"secrets", "status", "--json"}, false},
 	}

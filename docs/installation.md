@@ -39,7 +39,7 @@ lpod self-update v2.2.0     # or a specific one
 lpod self-update main       # or a branch, to try what isn't released yet
 ```
 
-`self-update` runs the installer again for the `lpod` you're running, so it upgrades in place. A branch isn't checked against checksums, and `lpod --version` then says `dev-BRANCH`. Each user has their own `lpod` in `~/.local/bin`, so run it as the user whose services it manages; Pods does that for you with **Update lpod** on a host's settings page. Running the `curl` command again does the same.
+`self-update` runs the installer again for the `lpod` you're running, so it upgrades in place. `lpod self-upgrade` and `lpod upgrade` do the same. A branch isn't checked against checksums, and `lpod --version` then says `dev-BRANCH`. Each user has their own `lpod` in `~/.local/bin`, so run it as the user whose services it manages; Pods does that for you with **Update lpod** on a host's settings page. Running the `curl` command again does the same.
 
 ## Uninstalling
 
