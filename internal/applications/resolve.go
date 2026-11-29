@@ -27,6 +27,8 @@ type Resolved struct {
 	// Main is its main unit, as "lpod apps" has it: its .pod, else its
 	// .kube, else its .container, with the shortest name.
 	Main string
+	// All are every installed Quadlet, the other applications' too.
+	All []podman.Quadlet
 }
 
 // Resolve finds the application name, which is an application or one of
@@ -45,7 +47,7 @@ func Resolve(ctx context.Context, client podman.Client, name string) (Resolved, 
 
 // resolve is Resolve for the installed quadlets.
 func resolve(quadlets []podman.Quadlet, name string) (Resolved, error) {
-	found := Resolved{}
+	found := Resolved{All: quadlets}
 
 	for _, quadlet := range quadlets {
 		if quadlet.Application() == name || quadlet.Base() == name {

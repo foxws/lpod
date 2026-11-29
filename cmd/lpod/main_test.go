@@ -24,7 +24,7 @@ func TestRunPrintsTheVersion(t *testing.T) {
 }
 
 func TestRunHandsOffWhatIsntPorted(t *testing.T) {
-	for _, args := range [][]string{{}, {"demo", "remove", "--json"}, {"demo", "restart"}, {"demo", "version"}, {"container", "demo-app", "pause", "--json"}, {"container", "demo-app", "restart"}, {"container", "demo-app", "exec", "--", "echo", "--json"}, {"help"}, {"completion"}, {"--help"}} {
+	for _, args := range [][]string{{}, {"demo", "remove"}, {"demo", "restart"}, {"demo", "version"}, {"container", "demo-app", "pause", "--json"}, {"container", "demo-app", "restart"}, {"container", "demo-app", "exec", "--", "echo", "--json"}, {"help"}, {"completion"}, {"--help"}} {
 		var stdout, stderr bytes.Buffer
 
 		if _, ported := run(context.Background(), args, &stdout, &stderr); ported {
@@ -141,7 +141,7 @@ func TestAsAppCommand(t *testing.T) {
 		{[]string{"demo", "up", "--no-block", "--json"}, []string{"_app", "up", "demo", "--no-block", "--json"}},
 		{[]string{"demo", "down", "--force", "--json"}, []string{"_app", "down", "demo", "--force", "--json"}},
 		{[]string{"pods", "redeploy", "--no-block", "--json"}, []string{"_app", "redeploy", "pods", "--no-block", "--json"}},
-		{[]string{"demo", "remove", "--json"}, nil},
+		{[]string{"demo", "remove", "--volumes", "--json"}, []string{"_app", "remove", "demo", "--volumes", "--json"}},
 		{[]string{"host", "status", "--json"}, nil},
 		{[]string{"auto-update", "status", "--json"}, nil},
 		{[]string{"status", "--json"}, nil},
