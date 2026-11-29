@@ -272,6 +272,8 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 		decision = Decide(host)
 	}
 
+	decision.At = host.Now
+
 	if err := m.act(ctx, app, decision); err != nil {
 		return decision, err
 	}

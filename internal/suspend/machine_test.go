@@ -203,7 +203,7 @@ func TestTickPausesWhatRunsOnceItsQuiet(t *testing.T) {
 	h.active["demo-vite.service"] = false
 
 	decision, err := h.machine().Tick(context.Background(), demo, false)
-	if err != nil || decision.Action != Pause || strings.Join(decision.Containers, ",") != "demo-horizon" {
+	if err != nil || decision.Action != Pause || strings.Join(decision.Containers, ",") != "demo-horizon" || !decision.At.Equal(h.now) {
 		t.Fatalf("decision %+v, %v", decision, err)
 	}
 

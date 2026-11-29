@@ -31,34 +31,34 @@ func TestDecide(t *testing.T) {
 		change func(*Host)
 		want   Decision
 	}{
-		{"quiet, without an idle command", func(*Host) {}, Decision{Pause, []string{"shop-horizon", "shop-vite"}, "no visit for 15m0s"}},
-		{"the application isn't running", func(h *Host) { h.MainActive = false }, Decision{Keep, []string{}, "the application isn't running"}},
+		{"quiet, without an idle command", func(*Host) {}, Decision{Pause, []string{"shop-horizon", "shop-vite"}, "no visit for 15m0s", time.Time{}}},
+		{"the application isn't running", func(h *Host) { h.MainActive = false }, Decision{Keep, []string{}, "the application isn't running", time.Time{}}},
 		{"paused, and a visit since", func(h *Host) {
 			h.Paused, h.PausedAt, h.LastVisit = []string{"shop-horizon"}, now.Add(-10*time.Minute), now.Add(-time.Minute)
 		},
-			Decision{Wake, []string{"shop-horizon"}, "a visit since they were paused"}},
+			Decision{Wake, []string{"shop-horizon"}, "a visit since they were paused", time.Time{}}},
 		{"paused, and no visit since", func(h *Host) {
 			h.Paused, h.PausedAt, h.PausedInvocation, h.MainInvocation = []string{"shop-horizon"}, now.Add(-10*time.Minute), "a1", "a1"
-		}, Decision{Keep, []string{}, "still quiet"}},
+		}, Decision{Keep, []string{}, "still quiet", time.Time{}}},
 		{"paused, and the application restarted since", func(h *Host) {
 			h.Paused, h.PausedAt, h.PausedInvocation, h.MainInvocation = []string{"shop-horizon"}, now.Add(-10*time.Minute), "a1", "b2"
-		}, Decision{Wake, []string{"shop-horizon"}, "the application restarted since they were paused"}},
+		}, Decision{Wake, []string{"shop-horizon"}, "the application restarted since they were paused", time.Time{}}},
 		{"paused, without the InvocationID then", func(h *Host) {
 			h.Paused, h.PausedAt, h.MainInvocation = []string{"shop-horizon"}, now.Add(-10*time.Minute), "b2"
-		}, Decision{Keep, []string{}, "still quiet"}},
-		{"none of the containers runs", func(h *Host) { h.Running = nil }, Decision{Keep, []string{}, "none of the containers runs"}},
-		{"a visit a while ago, but less than After", func(h *Host) { h.LastVisit = now.Add(-5 * time.Minute) }, Decision{Keep, []string{}, "a visit 5m0s ago"}},
+		}, Decision{Keep, []string{}, "still quiet", time.Time{}}},
+		{"none of the containers runs", func(h *Host) { h.Running = nil }, Decision{Keep, []string{}, "none of the containers runs", time.Time{}}},
+		{"a visit a while ago, but less than After", func(h *Host) { h.LastVisit = now.Add(-5 * time.Minute) }, Decision{Keep, []string{}, "a visit 5m0s ago", time.Time{}}},
 		{"started less than After ago, without a visit", func(h *Host) { h.MainSince, h.LastVisit = now.Add(-2*time.Minute), time.Time{} },
-			Decision{Keep, []string{}, "started 2m0s ago"}},
+			Decision{Keep, []string{}, "started 2m0s ago", time.Time{}}},
 		{"started after the last visit", func(h *Host) { h.MainSince, h.LastVisit = now.Add(-30*time.Second), now.Add(-time.Hour) },
-			Decision{Keep, []string{}, "started 30s ago"}},
+			Decision{Keep, []string{}, "started 30s ago", time.Time{}}},
 		{"quiet, with an idle command that hasn't answered", func(h *Host) { h.HasIdleCommand = true },
-			Decision{CheckIdle, []string{}, "quiet, so the idle command says whether there's work left"}},
+			Decision{CheckIdle, []string{}, "quiet, so the idle command says whether there's work left", time.Time{}}},
 		{"quiet, and the idle command says there's work", func(h *Host) { h.HasIdleCommand, h.Idle, h.IdleReason = true, &no, "queue: 3 jobs on default" },
-			Decision{Keep, []string{}, "work in progress: queue: 3 jobs on default"}},
+			Decision{Keep, []string{}, "work in progress: queue: 3 jobs on default", time.Time{}}},
 		{"quiet, and the idle command says there's none", func(h *Host) { h.HasIdleCommand, h.Idle = true, &yes },
-			Decision{Pause, []string{"shop-horizon", "shop-vite"}, "no visit for 15m0s"}},
-		{"only the containers that run pause", func(h *Host) { h.Running = []string{"shop-vite"} }, Decision{Pause, []string{"shop-vite"}, "no visit for 15m0s"}},
+			Decision{Pause, []string{"shop-horizon", "shop-vite"}, "no visit for 15m0s", time.Time{}}},
+		{"only the containers that run pause", func(h *Host) { h.Running = []string{"shop-vite"} }, Decision{Pause, []string{"shop-vite"}, "no visit for 15m0s", time.Time{}}},
 	}
 
 	for _, c := range cases {
@@ -80,7 +80,7 @@ func TestStateRecordsWhatItPausedAndForgetsItOnWake(t *testing.T) {
 		t.Fatalf("got %+v, %v before the first run", state, err)
 	}
 
-	state = state.Record(Decision{Pause, []string{"shop-horizon"}, "no visit for 15m0s"}, now, "a1")
+	state = state.Record(Decision{Pause, []string{"shop-horizon"}, "no visit for 15m0s", time.Time{}}, now, "a1")
 	if err := state.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -95,12 +95,12 @@ func TestStateRecordsWhatItPausedAndForgetsItOnWake(t *testing.T) {
 	}
 
 	// Keeping changes only the last decision...
-	kept := loaded.Record(Decision{Keep, []string{}, "still quiet"}, now.Add(time.Minute), "a1")
+	kept := loaded.Record(Decision{Keep, []string{}, "still quiet", time.Time{}}, now.Add(time.Minute), "a1")
 	if strings.Join(kept.Paused, " ") != "shop-horizon" || kept.PausedInvocation != "a1" || kept.Last.Reason != "still quiet" {
 		t.Errorf("got %+v", kept)
 	}
 
-	woken := kept.Record(Decision{Wake, []string{"shop-horizon"}, "a visit"}, now.Add(2*time.Minute), "a1")
+	woken := kept.Record(Decision{Wake, []string{"shop-horizon"}, "a visit", time.Time{}}, now.Add(2*time.Minute), "a1")
 	if len(woken.Paused) != 0 || !woken.PausedAt.IsZero() || woken.PausedInvocation != "" {
 		t.Errorf("got %+v", woken)
 	}
@@ -121,7 +121,7 @@ func TestStateRecordsWhatItPausedAndForgetsItOnWake(t *testing.T) {
 func TestStateOfOtherSettingsIsIgnored(t *testing.T) {
 	path, _ := StatePath(t.TempDir(), "shop")
 
-	old := State{ID: "0ld"}.Record(Decision{Pause, []string{"shop-horizon"}, "no visit"}, now, "a1")
+	old := State{ID: "0ld"}.Record(Decision{Pause, []string{"shop-horizon"}, "no visit", time.Time{}}, now, "a1")
 	if err := old.Save(path); err != nil {
 		t.Fatal(err)
 	}

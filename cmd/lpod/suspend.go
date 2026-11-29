@@ -161,7 +161,7 @@ func newSuspendTick(name string, visited bool) *cobra.Command {
 			return contract.Write(cmd.OutOrStdout(), struct {
 				Contract int `json:"contract"`
 				contract.SuspendDecision
-			}{contract.Current, contract.SuspendDecision{Action: string(decision.Action), Containers: containers, Reason: decision.Reason, At: contract.Time{Time: time.Now()}}})
+			}{contract.Current, contract.SuspendDecision{Action: string(decision.Action), Containers: containers, Reason: decision.Reason, At: contract.Time{Time: decision.At}}})
 		},
 	}
 }

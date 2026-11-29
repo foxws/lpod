@@ -56,6 +56,9 @@ type Decision struct {
 	Action     Action   `json:"action"`
 	Containers []string `json:"containers"`
 	Reason     string   `json:"reason"`
+	// At is when it was made, which Machine.Tick sets, and the state keeps
+	// as its LastAt.
+	At time.Time `json:"-"`
 }
 
 // Decide says what to do now. It's a pure function from what the host looks
