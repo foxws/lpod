@@ -633,6 +633,48 @@ func (c Client) CreateSecret(ctx context.Context, name, driver string, replace b
 	return nil
 }
 
+// Volume runs "podman volume inspect" for the volume name.
+func (c Client) Volume(ctx context.Context, name string) (Volume, error) {
+	var volumes []Volume
+	if err := c.json(ctx, &volumes, "volume", "inspect", "--", name); err != nil {
+		return Volume{}, err
+	}
+
+	if len(volumes) != 1 {
+		return Volume{}, fmt.Errorf("podman volume inspect printed %d volumes for %s", len(volumes), name)
+	}
+
+	return volumes[0], nil
+}
+
+// RunningWith runs "podman ps" for the running containers that mount the
+// volume name.
+func (c Client) RunningWith(ctx context.Context, volume string) ([]Container, error) {
+	var containers []Container
+
+	return containers, c.json(ctx, &containers, "ps", "--filter", "volume="+volume, "--format", "json")
+}
+
+// ExportVolume runs "podman volume export" for the volume name, which
+// writes its contents to stdout as a tar archive, and returns what Podman
+// said on stderr when it fails.
+func (c Client) ExportVolume(ctx context.Context, name string, stdout io.Writer) error {
+	var stderr bytes.Buffer
+
+	code, err := c.Stream(ctx, nil, stdout, &stderr, c.Binary, "volume", "export", "--", name)
+	if err != nil {
+		return err
+	}
+
+	if code != 0 {
+		lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+
+		return fmt.Errorf("podman volume export: %s", lines[len(lines)-1])
+	}
+
+	return nil
+}
+
 // Quadlets runs "podman quadlet list": the Quadlets installed for this user,
 // or for the system as root.
 func (c Client) Quadlets(ctx context.Context) ([]Quadlet, error) {

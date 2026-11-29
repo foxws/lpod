@@ -150,6 +150,33 @@ case "$*" in
         ;;
     "auto-update --dry-run --format json") cat "$HOST/auto-update.json" ;;
     "volume inspect --all") cat "$HOST/volumes.json" ;;
+    # One volume, which may come after "--"...
+    "volume inspect "*)
+        if ! jq -e --arg name "${*: -1}" 'any(.[]; .Name == $name)' "$HOST/volumes.json" > /dev/null; then
+            echo "Error: inspecting object: no such volume ${*: -1}" >&2
+
+            exit 125
+        fi
+
+        jq --arg name "${*: -1}" '[.[] | select(.Name == $name)]' "$HOST/volumes.json"
+        ;;
+    # The running containers that mount a volume, by inspect.json...
+    "ps --filter volume="*" --format json")
+        VOLUME="${3#volume=}"
+        jq --arg volume "$VOLUME" --slurpfile inspect "$HOST/inspect.json" \
+            '[.[] | select(.State == "running") | .Id as $id | select(any($inspect[0][]; .Id == $id and any(.Mounts[]; .Name == $volume)))]' "$HOST/ps.json"
+        ;;
+    # A volume's archive is a line naming it, and fails like podman when
+    # LPOD_TEST_HOST/export-fails exists...
+    "volume export "*)
+        if [ -e "$HOST/export-fails" ]; then
+            echo "Error: exporting volume ${*: -1}: no space left on device" >&2
+
+            exit 125
+        fi
+
+        printf 'tar of %s\n' "${*: -1}"
+        ;;
     "network ls --format json") cat "$HOST/networks.json" ;;
     "events --stream=false "*) cat "$HOST/events.jsonl" ;;
     "info --format {{.Store.GraphDriverName}}") cat "$HOST/storage-driver" ;;

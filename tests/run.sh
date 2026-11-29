@@ -1599,6 +1599,36 @@ said "Unknown driver: vault. Use file, pass or shell."
 lpod secret rm db-password --json && check '.ok'
 calls_like "^podman secret rm (-- )?db-password$" 1
 
+test_case "volume export streams the volume's archive, and nothing else"
+lpod volume export demo-data --json
+holds "the archive isn't what podman wrote: ${OUTPUT}" test "$OUTPUT" == "tar of demo-data"
+calls_like "^podman volume export (-- )?demo-data$" 1
+calls_like "^systemctl" 0
+lpod_status volume export ghost --json
+exited_with 1
+said "No volume named ghost."
+jq 'map(if .Name == "f00dcafe" then .Options = {"device": "/srv/media", "o": "bind"} else . end)' "${LPOD_TEST_HOST}/volumes.json" > "${WORK}/volumes.json"
+mv "${WORK}/volumes.json" "${LPOD_TEST_HOST}/volumes.json"
+lpod_status volume export f00dcafe --json
+exited_with 1
+said "f00dcafe is backed by /srv/media, outside Podman's storage"
+calls_like "^podman volume export" 1
+
+test_case "volume export --stop stops the applications that use it, and starts them again, also when it fails"
+lpod volume export demo-data --stop --json
+holds "the archive isn't what podman wrote: ${OUTPUT}" test "$OUTPUT" == "tar of demo-data"
+ORDER="$(grep -E '^systemctl --user stop |^podman volume export |^systemctl --user --no-block start ' "$LPOD_TEST_LOG" \
+    | sed -E 's/^systemctl --user stop .*/stop/; s/^podman volume export .*/export/; s/^systemctl --user --no-block start .*/start/' | paste -sd ' ')"
+holds "demo wasn't stopped, exported and started again, in that order: ${ORDER}" test "$ORDER" == "stop export start"
+calls_like "^systemctl --user stop (-- )?demo-app.service demo-valkey.service$" 1
+calls_like "^systemctl --user --no-block start (-- )?demo-app.service$" 1
+touch "${LPOD_TEST_HOST}/export-fails"
+forget_calls
+lpod_status volume export demo-data --stop --json
+exited_with 1
+said "Couldn't export demo-data"
+calls_like "^systemctl --user --no-block start (-- )?demo-app.service$" 1
+
 test_case "volume rm and network rm remove one by its name"
 lpod volume rm demo-data --json && check '.ok'
 calls_like "^podman volume rm (-- )?demo-data$" 1

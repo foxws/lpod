@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"os/signal"
 	"os/user"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
+	"github.com/foxws/lpod/internal/applications"
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/networks"
 	"github.com/foxws/lpod/internal/podman"
@@ -58,10 +61,72 @@ func newGroup(name, short, usage string, subcommands ...*cobra.Command) *cobra.C
 	return group
 }
 
-// newVolume returns "lpod volume rm NAME --json". "lpod volume export" is
-// still the bash script's.
+// newVolume returns "lpod volume rm NAME --json" and "lpod volume export
+// NAME [--stop] --json".
 func newVolume() *cobra.Command {
-	return newGroup("volume", "Remove a volume", "Usage: lpod volume rm|export NAME --json", newRemove("volume", volumes.Remove))
+	return newGroup("volume", "Remove or export a volume", "Usage: lpod volume rm|export NAME --json", newRemove("volume", volumes.Remove), newVolumeExport())
+}
+
+// newVolumeExport returns "lpod volume export NAME [--stop] --json", which
+// prints the volume's tar archive instead of JSON.
+func newVolumeExport() *cobra.Command {
+	var stop bool
+
+	command := &cobra.Command{
+		Use:         "export NAME --json",
+		Short:       "Write a volume's contents to stdout as a tar archive",
+		Args:        cobra.ExactArgs(1),
+		Annotations: map[string]string{jsonOnly: "true", takesArgs: "true"},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			// A signal stops the export, and the applications it stopped
+			// still start again...
+			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+			defer cancel()
+
+			podmanClient, _ := clients()
+
+			var apps volumes.Applications
+			if stop {
+				apps = applicationSwitch{}
+			}
+
+			return volumes.Export(ctx, podmanClient, args[0], apps, cmd.OutOrStdout())
+		},
+	}
+
+	command.Flags().Bool("json", false, "the archive comes instead of JSON, so a tool can stream it into a file")
+	command.Flags().BoolVar(&stop, "stop", false, "stop the applications that use it first, for a consistent copy, and start them again afterwards")
+
+	return command
+}
+
+// applicationSwitch stops and starts applications on the host lpod runs on,
+// for "lpod volume export --stop".
+type applicationSwitch struct{}
+
+// Stop stops every unit of the application app, and waits for them.
+func (applicationSwitch) Stop(ctx context.Context, app string) error {
+	podmanClient, _ := clients()
+
+	resolved, err := applications.Resolve(ctx, podmanClient, app)
+	if err != nil {
+		return err
+	}
+
+	return actor().Stop(ctx, resolved, true)
+}
+
+// Start starts the application app again, or wakes it when it's on
+// demand, without waiting.
+func (applicationSwitch) Start(ctx context.Context, app string) error {
+	podmanClient, _ := clients()
+
+	resolved, err := applications.Resolve(ctx, podmanClient, app)
+	if err != nil {
+		return err
+	}
+
+	return actor().Start(ctx, resolved, false)
 }
 
 // newNetwork returns "lpod network rm NAME --json".
