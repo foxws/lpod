@@ -105,6 +105,19 @@ func TestStartAndRestartWakeAnOnDemandApplicationThatSleeps(t *testing.T) {
 	}
 }
 
+func TestReloadReloadsTheMainUnit(t *testing.T) {
+	f := &fakeActor{}
+	a := f.actor(t)
+
+	_ = a.Reload(context.Background(), shop, true)
+	_ = a.Reload(context.Background(), shop, false)
+
+	want := []string{"systemctl --user reload -- shop.service", "systemctl --user --no-block reload -- shop.service"}
+	if strings.Join(f.calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("ran %q", f.calls)
+	}
+}
+
 func TestStopStopsEveryService(t *testing.T) {
 	f := &fakeActor{}
 

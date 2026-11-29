@@ -88,6 +88,19 @@ func (a Actor) startMain(ctx context.Context, app Resolved, action string, wait 
 	return a.Systemd.Act(ctx, action, wait, app.Main)
 }
 
+// Reload reloads the application app's main unit, for "lpod APP reload
+// --json": systemd runs its ExecReload=, which a Quadlet's ReloadCmd= or
+// ReloadSignal= gives it, such as "caddy reload" for a proxy, so a tool
+// such as Pods reloads any application the same way. A unit without one,
+// or that isn't running, fails with systemd's message. With wait, it waits
+// for the reload.
+func (a Actor) Reload(ctx context.Context, app Resolved, wait bool) error {
+	ctx, cancel := context.WithTimeout(ctx, actTimeout)
+	defer cancel()
+
+	return a.Systemd.Act(ctx, "reload", wait, app.Main)
+}
+
 // Stop stops every service of the application app, for "lpod APP down",
 // not only the main one, since the others don't always stop with it.
 func (a Actor) Stop(ctx context.Context, app Resolved, wait bool) error {
