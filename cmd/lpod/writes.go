@@ -117,7 +117,7 @@ func (applicationSwitch) Stop(ctx context.Context, app string) error {
 }
 
 // Start starts the application app again, or wakes it when it's on
-// demand, without waiting.
+// demand, and waits for it.
 func (applicationSwitch) Start(ctx context.Context, app string) error {
 	podmanClient, _ := clients()
 
@@ -126,7 +126,7 @@ func (applicationSwitch) Start(ctx context.Context, app string) error {
 		return err
 	}
 
-	return actor().Start(ctx, resolved, false)
+	return actor().Start(ctx, resolved, true)
 }
 
 // newNetwork returns "lpod network rm NAME --json".

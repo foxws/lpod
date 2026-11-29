@@ -1617,17 +1617,25 @@ calls_like "^podman volume export" 1
 test_case "volume export --stop stops the applications that use it, and starts them again, also when it fails"
 lpod volume export demo-data --stop --json
 holds "the archive isn't what podman wrote: ${OUTPUT}" test "$OUTPUT" == "tar of demo-data"
-ORDER="$(grep -E '^systemctl --user stop |^podman volume export |^systemctl --user --no-block start ' "$LPOD_TEST_LOG" \
-    | sed -E 's/^systemctl --user stop .*/stop/; s/^podman volume export .*/export/; s/^systemctl --user --no-block start .*/start/' | paste -sd ' ')"
+ORDER="$(grep -E '^systemctl --user stop |^podman volume export |^systemctl --user (--no-block )?start ' "$LPOD_TEST_LOG" \
+    | sed -E 's/^systemctl --user stop .*/stop/; s/^podman volume export .*/export/; s/^systemctl --user (--no-block )?start .*/start/' | paste -sd ' ')"
 holds "demo wasn't stopped, exported and started again, in that order: ${ORDER}" test "$ORDER" == "stop export start"
 calls_like "^systemctl --user stop (-- )?demo-app.service demo-valkey.service$" 1
-calls_like "^systemctl --user --no-block start (-- )?demo-app.service$" 1
+
+# lpod in Go waits for the applications to start again, so a start that
+# fails is known, where the bash script only queues it...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    calls "systemctl --user start -- demo-app.service" 1
+else
+    calls "systemctl --user --no-block start demo-app.service" 1
+fi
+
 touch "${LPOD_TEST_HOST}/export-fails"
 forget_calls
 lpod_status volume export demo-data --stop --json
 exited_with 1
 said "Couldn't export demo-data"
-calls_like "^systemctl --user --no-block start (-- )?demo-app.service$" 1
+calls_like "^systemctl --user (--no-block )?start (-- )?demo-app.service$" 1
 
 test_case "volume rm and network rm remove one by its name"
 lpod volume rm demo-data --json && check '.ok'

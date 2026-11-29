@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -662,7 +663,9 @@ func (c Client) ExportVolume(ctx context.Context, name string, stdout io.Writer)
 	var stderr bytes.Buffer
 
 	code, err := c.Stream(ctx, nil, stdout, &stderr, c.Binary, "volume", "export", "--", name)
-	if err != nil {
+	if err != nil && strings.Contains(err.Error(), "broken pipe") {
+		return errors.New("the archive's reader stopped reading before its end")
+	} else if err != nil {
 		return err
 	}
 

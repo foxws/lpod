@@ -159,3 +159,28 @@ func TestExportRefuses(t *testing.T) {
 		t.Errorf("exported %q", events)
 	}
 }
+
+// closingWriter records when it's closed among the switchboard's events.
+type closingWriter struct {
+	bytes.Buffer
+	events *[]string
+}
+
+func (w *closingWriter) Close() error {
+	*w.events = append(*w.events, "close")
+
+	return nil
+}
+
+func TestExportClosesStdoutBeforeTheApplicationsStart(t *testing.T) {
+	apps := &switchboard{}
+	out := &closingWriter{events: &apps.events}
+
+	if err := Export(context.Background(), exportClient(`{}`, "", &apps.events), "demo-data", apps, out); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := strings.Join(apps.events, ", "); got != "stop demo, stop glance, volume export -- demo-data, close, start demo, start glance" {
+		t.Errorf("got %s", got)
+	}
+}

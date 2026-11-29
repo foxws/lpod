@@ -16,7 +16,8 @@ import (
 type Applications interface {
 	// Stop stops every unit of the application app, and waits for them.
 	Stop(ctx context.Context, app string) error
-	// Start starts the application app again, without waiting.
+	// Start starts the application app again, and waits for it, so a
+	// start that fails is known.
 	Start(ctx context.Context, app string) error
 }
 
@@ -28,8 +29,9 @@ type Applications interface {
 //
 // With apps, the applications whose running containers use the volume stop
 // first, for a consistent copy, and start again afterwards, also when the
-// export fails or ctx is cancelled, such as by a signal. A failed start
-// fails the export.
+// export fails or ctx is cancelled, such as by a signal. stdout is closed
+// when it's a file, before they start, so its reader has the whole archive
+// without waiting for them. A failed start fails the export.
 func Export(ctx context.Context, client podman.Client, name string, apps Applications, stdout io.Writer) (err error) {
 	if err := names.Valid(name); err != nil {
 		return err
@@ -70,8 +72,14 @@ func Export(ctx context.Context, client podman.Client, name string, apps Applica
 		}
 	}
 
-	if err := client.ExportVolume(ctx, name, stdout); err != nil {
-		return fmt.Errorf("Couldn't export %s: %w", name, err) //nolint:staticcheck // printed as it is
+	exportErr := client.ExportVolume(ctx, name, stdout)
+
+	if closer, ok := stdout.(io.Closer); ok {
+		_ = closer.Close()
+	}
+
+	if exportErr != nil {
+		return fmt.Errorf("Couldn't export %s: %w", name, exportErr) //nolint:staticcheck // printed as it is
 	}
 
 	return nil
