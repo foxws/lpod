@@ -19,6 +19,9 @@ type State struct {
 	ID       string    `json:"id"`
 	Paused   []string  `json:"paused"`
 	PausedAt time.Time `json:"paused_at"`
+	// PausedInvocation is the main unit's InvocationID when it paused, so
+	// a restart since, such as for a redeploy, wakes them.
+	PausedInvocation string `json:"paused_invocation"`
 	// Last is the last decision, and LastAt when it was made.
 	Last   *Decision `json:"last"`
 	LastAt time.Time `json:"last_at"`
@@ -88,16 +91,17 @@ func (s State) Save(path string) error {
 	return atomicfile.WriteMode(path, string(content)+"\n", 0o600)
 }
 
-// Record keeps decision, made at now, and what it changed: the containers
-// it paused, or that none is paused once it woke them.
-func (s State) Record(decision Decision, now time.Time) State {
+// Record keeps decision, made at now while the main unit's InvocationID is
+// invocation, and what it changed: the containers it paused, or that none
+// is paused once it woke them.
+func (s State) Record(decision Decision, now time.Time, invocation string) State {
 	s.Last, s.LastAt = &decision, now
 
 	switch decision.Action {
 	case Pause:
-		s.Paused, s.PausedAt = append([]string{}, decision.Containers...), now
+		s.Paused, s.PausedAt, s.PausedInvocation = append([]string{}, decision.Containers...), now, invocation
 	case Wake:
-		s.Paused, s.PausedAt = []string{}, time.Time{}
+		s.Paused, s.PausedAt, s.PausedInvocation = []string{}, time.Time{}, ""
 	}
 
 	return s

@@ -27,8 +27,11 @@ type Host struct {
 	Now time.Time
 	// MainActive says whether the application's main unit is active, and
 	// MainSince since when, which gives a grace period after it starts.
-	MainActive bool
-	MainSince  time.Time
+	// MainInvocation is its InvocationID, which systemd changes on every
+	// start.
+	MainActive     bool
+	MainSince      time.Time
+	MainInvocation string
 	// Running are the containers of the settings that run now.
 	Running []string
 	// LastVisit is when the visits file last changed, or the zero time.
@@ -41,9 +44,11 @@ type Host struct {
 	HasIdleCommand bool
 	Idle           *bool
 	IdleReason     string
-	// Paused is what suspend paused, and PausedAt when.
-	Paused   []string
-	PausedAt time.Time
+	// Paused is what suspend paused, PausedAt when, and PausedInvocation
+	// the main unit's InvocationID then.
+	Paused           []string
+	PausedAt         time.Time
+	PausedInvocation string
 }
 
 // Decision is what to do, to which containers, and why.
@@ -60,7 +65,8 @@ type Decision struct {
 //
 //   - the main unit isn't active: keep, as the user stopped the
 //     application, or it hasn't started;
-//   - something is paused, with a visit since: wake it;
+//   - something is paused, with a visit since, or the main unit restarted
+//     since, such as for a redeploy: wake it;
 //   - something is paused, without a visit since: keep it paused;
 //   - none of the containers runs: keep, as there's nothing to pause, and
 //     what the user stopped stays stopped;
@@ -76,6 +82,10 @@ func Decide(h Host) Decision {
 	if len(h.Paused) > 0 {
 		if h.LastVisit.After(h.PausedAt) {
 			return Decision{Action: Wake, Containers: h.Paused, Reason: "a visit since they were paused"}
+		}
+
+		if h.PausedInvocation != "" && h.MainInvocation != h.PausedInvocation {
+			return Decision{Action: Wake, Containers: h.Paused, Reason: "the application restarted since they were paused"}
 		}
 
 		return Decision{Action: Keep, Containers: []string{}, Reason: "still quiet"}

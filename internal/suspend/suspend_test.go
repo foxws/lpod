@@ -37,8 +37,15 @@ func TestDecide(t *testing.T) {
 			h.Paused, h.PausedAt, h.LastVisit = []string{"shop-horizon"}, now.Add(-10*time.Minute), now.Add(-time.Minute)
 		},
 			Decision{Wake, []string{"shop-horizon"}, "a visit since they were paused"}},
-		{"paused, and no visit since", func(h *Host) { h.Paused, h.PausedAt = []string{"shop-horizon"}, now.Add(-10*time.Minute) },
-			Decision{Keep, []string{}, "still quiet"}},
+		{"paused, and no visit since", func(h *Host) {
+			h.Paused, h.PausedAt, h.PausedInvocation, h.MainInvocation = []string{"shop-horizon"}, now.Add(-10*time.Minute), "a1", "a1"
+		}, Decision{Keep, []string{}, "still quiet"}},
+		{"paused, and the application restarted since", func(h *Host) {
+			h.Paused, h.PausedAt, h.PausedInvocation, h.MainInvocation = []string{"shop-horizon"}, now.Add(-10*time.Minute), "a1", "b2"
+		}, Decision{Wake, []string{"shop-horizon"}, "the application restarted since they were paused"}},
+		{"paused, without the InvocationID then", func(h *Host) {
+			h.Paused, h.PausedAt, h.MainInvocation = []string{"shop-horizon"}, now.Add(-10*time.Minute), "b2"
+		}, Decision{Keep, []string{}, "still quiet"}},
 		{"none of the containers runs", func(h *Host) { h.Running = nil }, Decision{Keep, []string{}, "none of the containers runs"}},
 		{"a visit a while ago, but less than After", func(h *Host) { h.LastVisit = now.Add(-5 * time.Minute) }, Decision{Keep, []string{}, "a visit 5m0s ago"}},
 		{"started less than After ago, without a visit", func(h *Host) { h.MainSince, h.LastVisit = now.Add(-2*time.Minute), time.Time{} },
@@ -73,7 +80,7 @@ func TestStateRecordsWhatItPausedAndForgetsItOnWake(t *testing.T) {
 		t.Fatalf("got %+v, %v before the first run", state, err)
 	}
 
-	state = state.Record(Decision{Pause, []string{"shop-horizon"}, "no visit for 15m0s"}, now)
+	state = state.Record(Decision{Pause, []string{"shop-horizon"}, "no visit for 15m0s"}, now, "a1")
 	if err := state.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -83,18 +90,18 @@ func TestStateRecordsWhatItPausedAndForgetsItOnWake(t *testing.T) {
 	}
 
 	loaded, err := LoadState(path, "a1b2")
-	if err != nil || loaded.ID != "a1b2" || strings.Join(loaded.Paused, " ") != "shop-horizon" || !loaded.PausedAt.Equal(now) || loaded.Last.Action != Pause {
+	if err != nil || loaded.ID != "a1b2" || loaded.PausedInvocation != "a1" || strings.Join(loaded.Paused, " ") != "shop-horizon" || !loaded.PausedAt.Equal(now) || loaded.Last.Action != Pause {
 		t.Errorf("got %+v, %v", loaded, err)
 	}
 
 	// Keeping changes only the last decision...
-	kept := loaded.Record(Decision{Keep, []string{}, "still quiet"}, now.Add(time.Minute))
-	if strings.Join(kept.Paused, " ") != "shop-horizon" || kept.Last.Reason != "still quiet" {
+	kept := loaded.Record(Decision{Keep, []string{}, "still quiet"}, now.Add(time.Minute), "a1")
+	if strings.Join(kept.Paused, " ") != "shop-horizon" || kept.PausedInvocation != "a1" || kept.Last.Reason != "still quiet" {
 		t.Errorf("got %+v", kept)
 	}
 
-	woken := kept.Record(Decision{Wake, []string{"shop-horizon"}, "a visit"}, now.Add(2*time.Minute))
-	if len(woken.Paused) != 0 || !woken.PausedAt.IsZero() {
+	woken := kept.Record(Decision{Wake, []string{"shop-horizon"}, "a visit"}, now.Add(2*time.Minute), "a1")
+	if len(woken.Paused) != 0 || !woken.PausedAt.IsZero() || woken.PausedInvocation != "" {
 		t.Errorf("got %+v", woken)
 	}
 
@@ -114,7 +121,7 @@ func TestStateRecordsWhatItPausedAndForgetsItOnWake(t *testing.T) {
 func TestStateOfOtherSettingsIsIgnored(t *testing.T) {
 	path, _ := StatePath(t.TempDir(), "shop")
 
-	old := State{ID: "0ld"}.Record(Decision{Pause, []string{"shop-horizon"}, "no visit"}, now)
+	old := State{ID: "0ld"}.Record(Decision{Pause, []string{"shop-horizon"}, "no visit"}, now, "a1")
 	if err := old.Save(path); err != nil {
 		t.Fatal(err)
 	}
