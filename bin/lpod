@@ -175,7 +175,7 @@ function display_help {
     echo "  ${GREEN}lpod doctor [--json]${NC}            Check the host for what the services need, and how to fix what's missing"
     echo
     echo "${YELLOW}Updating:${NC}"
-    echo "  ${GREEN}lpod self-update [VERSION]${NC}      Upgrade lpod in place (latest, a release such as v2.2.0, or a branch such as main) [--json]"
+    echo "  ${GREEN}lpod self-update [VERSION]${NC}      Upgrade lpod in place (latest, a release such as v2.2.0, or a branch such as main) [--json], also as self-upgrade or upgrade"
     echo "  ${GREEN}lpod --version${NC}                  Show the installed version"
 
     exit 1
@@ -5191,7 +5191,8 @@ case "$1" in
         exit $?
         ;;
 
-    self-update)
+    # "self-upgrade" and "upgrade" are the same command...
+    self-update|self-upgrade|upgrade)
         shift
         cmd_self_update "$@"
         exit $?

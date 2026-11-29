@@ -1637,6 +1637,20 @@ exited_with 1
 said "Couldn't export demo-data"
 calls_like "^systemctl --user (--no-block )?start (-- )?demo-app.service$" 1
 
+test_case "self-update, self-upgrade and upgrade refuse a version or option before downloading anything"
+
+for COMMAND in self-update self-upgrade upgrade; do
+    for TARGET in ../etc a..b "with space"; do
+        lpod_status "$COMMAND" "$TARGET" --json
+        exited_with 1
+        said "${TARGET} is neither a release (such as v4.0.0) nor a branch."
+    done
+
+    lpod_status "$COMMAND" --force --json
+    exited_with 1
+    said "Unknown option: --force"
+done
+
 test_case "volume rm and network rm remove one by its name"
 lpod volume rm demo-data --json && check '.ok'
 calls_like "^podman volume rm (-- )?demo-data$" 1
