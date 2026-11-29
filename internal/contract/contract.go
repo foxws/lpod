@@ -345,6 +345,49 @@ type OnDemandSchedule struct {
 	Environment map[string]string `json:"environment"`
 }
 
+// AppSuspend is what "lpod APP suspend status --json" prints
+// (suspend-status.json).
+type AppSuspend struct {
+	Contract int           `json:"contract"`
+	Suspend  SuspendStatus `json:"suspend"`
+}
+
+// SuspendStatus says whether suspend is on for an application, with the
+// settings "lpod APP suspend enable" was given, which are null when it's
+// off, what it paused and when, and the last decision it made.
+type SuspendStatus struct {
+	Enabled bool `json:"enabled"`
+	// Containers are the containers it pauses when it's quiet, by their
+	// Quadlets' names without ".container".
+	Containers []string `json:"containers"`
+	// After is how long it's quiet before they pause, such as "15min".
+	After       *string             `json:"after"`
+	IdleCommand *SuspendIdleCommand `json:"idle_command"`
+	// Visits is the file the proxy writes a line to on each visit.
+	Visits *string `json:"visits"`
+	// Paused are the containers it paused, which a visit starts again, and
+	// PausedAt when, or null.
+	Paused   []string         `json:"paused"`
+	PausedAt Time             `json:"paused_at"`
+	Last     *SuspendDecision `json:"last"`
+}
+
+// SuspendIdleCommand is the command that says whether there's work left,
+// and the container it runs in: it exits with 0 when there's none.
+type SuspendIdleCommand struct {
+	Container string `json:"container"`
+	Command   string `json:"command"`
+}
+
+// SuspendDecision is what suspend decided at a time: "keep", "pause" or
+// "wake", the containers it paused or woke, and why.
+type SuspendDecision struct {
+	Action     string   `json:"action"`
+	Containers []string `json:"containers"`
+	Reason     string   `json:"reason"`
+	At         Time     `json:"at"`
+}
+
 // Prune is what "lpod images|containers|volumes|networks prune --json"
 // prints (image-prune.json and the others).
 type Prune struct {

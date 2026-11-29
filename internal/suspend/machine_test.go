@@ -1,0 +1,363 @@
+package suspend
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/foxws/lpod/internal/podman"
+	"github.com/foxws/lpod/internal/systemd"
+)
+
+// fakeHost is a user's unit and state directories, with the units systemd
+// says are active, and the containers Podman runs. Every systemctl and
+// podman call is recorded.
+type fakeHost struct {
+	units, state string
+	active       map[string]bool
+	invocation   string
+	idleCode     int
+	idleOut      string
+	calls        []string
+	now          time.Time
+}
+
+func newFakeHost(t *testing.T) *fakeHost {
+	t.Helper()
+
+	return &fakeHost{
+		units:      t.TempDir(),
+		state:      t.TempDir(),
+		active:     map[string]bool{"demo-app.service": true, "demo-horizon.service": true, "demo-vite.service": true},
+		invocation: "aaaa",
+		now:        time.Unix(1795010000, 0).UTC(),
+	}
+}
+
+var demo = Application{
+	Name:          "demo",
+	Main:          "demo-app.service",
+	MainContainer: "demo-app",
+	Containers:    map[string]string{"demo-app": "demo-app.service", "demo-horizon": "demo-horizon.service", "demo-vite": "demo-vite.service"},
+}
+
+func (h *fakeHost) machine() Machine {
+	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
+		h.calls = append(h.calls, strings.Join(append([]string{name}, args...), " "))
+
+		if name == "podman" && args[0] == "ps" {
+			return []byte(`[{"Names":["demo-horizon"],"State":"running","Labels":{"PODMAN_SYSTEMD_UNIT":"demo-horizon.service"}}]`), nil
+		}
+
+		if name != "systemctl" || args[1] != "show" {
+			return nil, nil
+		}
+
+		var out strings.Builder
+
+		for _, unit := range args[5:] {
+			state := "inactive"
+			if h.active[unit] {
+				state = "active"
+			}
+
+			fmt.Fprintf(&out, "Id=%s\nActiveState=%s\nInvocationID=%s\nActiveEnterTimestamp=@1795000000\n\n", unit, state, h.invocation)
+		}
+
+		return []byte(out.String()), nil
+	}
+
+	stream := func(_ context.Context, _ io.Reader, stdout, _ io.Writer, name string, args ...string) (int, error) {
+		h.calls = append(h.calls, strings.Join(append([]string{name}, args...), " "))
+		_, _ = io.WriteString(stdout, h.idleOut)
+
+		return h.idleCode, nil
+	}
+
+	return Machine{
+		Podman:     podman.Client{Binary: "podman", Run: run, Stream: stream},
+		Systemd:    systemd.New(false, run),
+		UnitDir:    h.units,
+		StateDir:   h.state,
+		Executable: "/home/me/.local/bin/lpod",
+		Now:        func() time.Time { return h.now },
+	}
+}
+
+func (h *fakeHost) visits() string {
+	return filepath.Join(h.state, "demo.log")
+}
+
+func (h *fakeHost) enable(t *testing.T, settings string) {
+	t.Helper()
+
+	settings = strings.ReplaceAll(settings, "VISITS", h.visits())
+
+	if err := h.machine().Enable(context.Background(), demo, strings.NewReader(settings)); err != nil {
+		t.Fatal(err)
+	}
+
+	h.calls = nil
+}
+
+// saved is the state suspend saved for demo.
+func (h *fakeHost) saved(t *testing.T) State {
+	t.Helper()
+
+	settings, err := h.machine().Read("demo")
+	if err != nil || settings == nil {
+		t.Fatalf("settings %+v, %v", settings, err)
+	}
+
+	state, err := LoadState(filepath.Join(h.state, "demo.json"), settings.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return state
+}
+
+func (h *fakeHost) called(t *testing.T, want ...string) {
+	t.Helper()
+
+	if strings.Join(h.calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("calls:\n%s\nwant:\n%s", strings.Join(h.calls, "\n"), strings.Join(want, "\n"))
+	}
+
+	h.calls = nil
+}
+
+const horizonAndVite = `{"containers": ["demo-horizon", "demo-vite"], "after": "15min", "visits": "VISITS"}`
+
+func TestEnableWritesTheUnitsAndStartsTheTimer(t *testing.T) {
+	h := newFakeHost(t)
+
+	if err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(horizonAndVite, "VISITS", h.visits()))); err != nil {
+		t.Fatal(err)
+	}
+
+	h.called(t, "systemctl --user daemon-reload", "systemctl --user enable --now -- demo-suspend.timer")
+
+	for _, unit := range allUnits("demo") {
+		if _, err := os.Stat(filepath.Join(h.units, unit)); err != nil {
+			t.Error(err)
+		}
+	}
+
+	settings, err := h.machine().Read("demo")
+	if err != nil || settings == nil || len(settings.ID) != 32 || settings.After != "15min" {
+		t.Fatalf("settings %+v, %v", settings, err)
+	}
+
+	service, _ := os.ReadFile(filepath.Join(h.units, "demo-suspend.service"))
+	if !strings.Contains(string(service), "ExecStart=\"/home/me/.local/bin/lpod\" demo suspend tick --json\n") {
+		t.Errorf("service:\n%s", service)
+	}
+
+	path, _ := os.ReadFile(filepath.Join(h.units, "demo-suspend.path"))
+	if !strings.Contains(string(path), "PathModified="+h.visits()+"\nUnit=demo-suspend-wake.service\n") {
+		t.Errorf("path:\n%s", path)
+	}
+}
+
+func TestEnableRefusesWhatCheckRefuses(t *testing.T) {
+	h := newFakeHost(t)
+
+	for _, settings := range []string{
+		`nonsense`,
+		`{"containers": ["demo-app"], "after": "15min", "visits": "VISITS"}`,
+		`{"containers": ["other"], "after": "15min", "visits": "VISITS"}`,
+		`{"containers": ["demo-vite"], "after": "soon", "visits": "VISITS"}`,
+		`{"containers": ["demo-vite"], "after": "15min", "visits": "relative.log"}`,
+	} {
+		settings = strings.ReplaceAll(settings, "VISITS", h.visits())
+
+		if err := h.machine().Enable(context.Background(), demo, strings.NewReader(settings)); err == nil {
+			t.Errorf("%s: no error", settings)
+		}
+	}
+
+	if len(h.calls) > 0 {
+		t.Errorf("calls: %v", h.calls)
+	}
+}
+
+func TestEnableRefusesWhileOnDemandIsOn(t *testing.T) {
+	h := newFakeHost(t)
+	_ = os.WriteFile(filepath.Join(h.units, "demo-ondemand.socket"), nil, 0o644)
+
+	err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(horizonAndVite, "VISITS", h.visits())))
+	if err == nil || !strings.Contains(err.Error(), "ondemand disable") {
+		t.Fatalf("error: %v", err)
+	}
+}
+
+func TestTickPausesWhatRunsOnceItsQuiet(t *testing.T) {
+	h := newFakeHost(t)
+	h.enable(t, horizonAndVite)
+	h.active["demo-vite.service"] = false
+
+	decision, err := h.machine().Tick(context.Background(), demo, false)
+	if err != nil || decision.Action != Pause || strings.Join(decision.Containers, ",") != "demo-horizon" {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	h.called(t,
+		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-horizon.service demo-vite.service",
+		"systemctl --user stop -- demo-horizon.service",
+		"systemctl --user --no-block start -- demo-suspend.path",
+	)
+
+	state := h.saved(t)
+	if strings.Join(state.Paused, ",") != "demo-horizon" || state.PausedInvocation != "aaaa" || !state.PausedAt.Equal(h.now) {
+		t.Errorf("state %+v", state)
+	}
+}
+
+func TestTickKeepsWhatRunsWhileItWasVisited(t *testing.T) {
+	h := newFakeHost(t)
+	h.enable(t, horizonAndVite)
+	_ = os.WriteFile(h.visits(), nil, 0o644)
+	_ = os.Chtimes(h.visits(), h.now.Add(-time.Minute), h.now.Add(-time.Minute))
+
+	decision, err := h.machine().Tick(context.Background(), demo, false)
+	if err != nil || decision.Action != Keep {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	if len(h.calls) != 1 {
+		t.Errorf("calls: %v", h.calls)
+	}
+}
+
+func TestTickWakesWhatItPausedOnAVisit(t *testing.T) {
+	h := newFakeHost(t)
+	h.enable(t, horizonAndVite)
+	_, _ = h.machine().Tick(context.Background(), demo, false)
+	h.active["demo-horizon.service"], h.active["demo-vite.service"] = false, false
+	h.now = h.now.Add(time.Minute)
+	h.calls = nil
+
+	decision, err := h.machine().Tick(context.Background(), demo, true)
+	if err != nil || decision.Action != Wake || strings.Join(decision.Containers, ",") != "demo-horizon,demo-vite" {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	h.called(t,
+		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-horizon.service demo-vite.service",
+		"systemctl --user --no-block stop -- demo-suspend.path",
+		"systemctl --user start -- demo-horizon.service demo-vite.service",
+	)
+
+	state := h.saved(t)
+	if len(state.Paused) != 0 || state.Last == nil || state.Last.Action != Wake {
+		t.Errorf("state %+v", state)
+	}
+}
+
+func TestTickAsksTheIdleCommand(t *testing.T) {
+	h := newFakeHost(t)
+	h.enable(t, `{"containers": ["demo-horizon"], "after": "15min", "idle_command": {"container": "demo-horizon", "command": "php artisan podman:idle"}, "visits": "VISITS"}`)
+	h.idleCode, h.idleOut = 1, "2 jobs are waiting on the default queue\n"
+
+	decision, err := h.machine().Tick(context.Background(), demo, false)
+	if err != nil || decision.Action != Keep || !strings.Contains(decision.Reason, "2 jobs are waiting") {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	h.called(t,
+		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-horizon.service",
+		"podman ps --all --format json",
+		"podman exec -- demo-horizon sh -c php artisan podman:idle",
+	)
+
+	h.idleCode, h.idleOut = 0, ""
+
+	if decision, _ := h.machine().Tick(context.Background(), demo, false); decision.Action != Pause {
+		t.Errorf("decision %+v", decision)
+	}
+}
+
+func TestDisableStartsWhatItPausedAndRemovesEverything(t *testing.T) {
+	h := newFakeHost(t)
+	h.enable(t, horizonAndVite)
+	_, _ = h.machine().Tick(context.Background(), demo, false)
+	h.calls = nil
+
+	if err := h.machine().Disable(context.Background(), demo); err != nil {
+		t.Fatal(err)
+	}
+
+	h.called(t,
+		"systemctl --user --no-block stop -- demo-suspend.path",
+		"systemctl --user start -- demo-horizon.service demo-vite.service",
+		"systemctl --user disable --now -- demo-suspend.timer demo-suspend.path",
+		"systemctl --user daemon-reload",
+	)
+
+	entries, _ := os.ReadDir(h.units)
+	states, _ := os.ReadDir(h.state)
+
+	if len(entries) != 0 || len(states) != 0 {
+		t.Errorf("left: %v %v", entries, states)
+	}
+
+	if settings, _ := h.machine().Read("demo"); settings != nil {
+		t.Errorf("settings %+v", settings)
+	}
+}
+
+func TestRemoveWithoutSuspendDoesNothing(t *testing.T) {
+	h := newFakeHost(t)
+
+	if err := h.machine().Remove(context.Background(), "demo"); err != nil {
+		t.Fatal(err)
+	}
+
+	h.called(t)
+}
+
+func TestTickWithoutSuspendKeeps(t *testing.T) {
+	h := newFakeHost(t)
+
+	decision, err := h.machine().Tick(context.Background(), demo, false)
+	if err != nil || decision.Action != Keep {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	h.called(t)
+}
+
+func TestSystemdWordEscapes(t *testing.T) {
+	if got := systemdWord(`/opt/50%$x "lpod"`); got != `"/opt/50%%$$x \"lpod\""` {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestStatusSaysWhatItPausedAndWhy(t *testing.T) {
+	h := newFakeHost(t)
+
+	payload, err := h.machine().Status("demo")
+	if err != nil || payload.Suspend.Enabled || payload.Suspend.After != nil || payload.Suspend.Paused == nil {
+		t.Fatalf("payload %+v, %v", payload, err)
+	}
+
+	h.enable(t, horizonAndVite)
+	_, _ = h.machine().Tick(context.Background(), demo, false)
+
+	payload, err = h.machine().Status("demo")
+	status := payload.Suspend
+
+	if err != nil || !status.Enabled || *status.After != "15min" || *status.Visits != h.visits() || status.IdleCommand != nil {
+		t.Fatalf("payload %+v, %v", payload, err)
+	}
+
+	if strings.Join(status.Paused, ",") != "demo-horizon,demo-vite" || !status.PausedAt.Equal(h.now) || status.Last == nil || status.Last.Action != "pause" || !status.Last.At.Equal(h.now) {
+		t.Errorf("status %+v, last %+v", status, status.Last)
+	}
+}

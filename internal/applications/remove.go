@@ -39,13 +39,18 @@ type Remover struct {
 	Editor
 	// Timers removes the application's timers first.
 	Timers timers.Machine
+	// Suspend removes the units and the state of the application's suspend
+	// (suspend.Machine), when it's not nil.
+	Suspend interface {
+		Remove(ctx context.Context, app string) error
+	}
 	// Dirs are where Quadlet reads drop-ins from (quadlet.SearchDirs).
 	Dirs []string
 }
 
 // Remove stops the application app and removes its Quadlets, for "lpod
 // APP remove --json", and with options, the volumes, images and secrets no
-// other application uses (see OwnedBy). Its timers go first, while their
+// other application uses (see OwnedBy). Its timers and suspend go first, while their
 // containers' drop-ins are still known. An application installed with
 // "podman quadlet install --application" is removed as a whole, and a
 // Quadlet installed on its own by its file name. A volume, image or secret
@@ -58,6 +63,12 @@ func (r Remover) Remove(ctx context.Context, app Resolved, all []podman.Quadlet,
 
 	if err := r.Timers.Remove(ctx, app.Name, app.Quadlets); err != nil {
 		return err
+	}
+
+	if r.Suspend != nil {
+		if err := r.Suspend.Remove(ctx, app.Name); err != nil {
+			return err
+		}
 	}
 
 	installed, standalone := false, []string{}

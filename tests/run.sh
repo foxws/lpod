@@ -1322,6 +1322,119 @@ if [ -n "${LPOD_UNDER_TEST:-}" ]; then
     calls_like "^podman (ps|stats)" 0
 fi
 
+# Suspend is only lpod's in Go...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    SUSPEND_UNITS="${XDG_CONFIG_HOME}/systemd/user"
+    SUSPEND_STATE="${HOME}/.local/state/lpod/suspend/demo.json"
+    export VISITS="${WORK}/visits/demo.log"
+    SUSPEND="{\"containers\": [\"demo-valkey\"], \"after\": \"15min\", \"visits\": \"${VISITS}\"}"
+
+    test_case "APP suspend status says it's off until enable writes its units and starts its timer"
+    rm -rf "${HOME}/.local/state/lpod"
+    lpod demo suspend status --json
+    check '.suspend == {"enabled": false, "containers": [], "after": null, "idle_command": null, "visits": null, "paused": [], "paused_at": null, "last": null}'
+    lpod demo suspend enable --stdin --json <<< "$SUSPEND" && check '.ok'
+    calls "systemctl --user daemon-reload" 1
+    calls_like "^systemctl --user enable --now (-- )?demo-suspend.timer$" 1
+
+    for UNIT in demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path; do
+        holds "${UNIT} wasn't written" test -f "${SUSPEND_UNITS}/${UNIT}"
+    done
+
+    holds "demo-suspend.service doesn't run tick" grep -qx "ExecStart=\"${LPOD}\" demo suspend tick --json" "${SUSPEND_UNITS}/demo-suspend.service"
+    holds "demo-suspend.path doesn't watch the visits" grep -qx "PathModified=${VISITS}" "${SUSPEND_UNITS}/demo-suspend.path"
+    lpod demo suspend status --json
+    # shellcheck disable=SC2016 # $ENV is jq's...
+    check '.suspend | .enabled and .containers == ["demo-valkey"] and .after == "15min" and .visits == $ENV.VISITS and .paused == [] and .last == null'
+    keeps_contract suspend-status '.suspend'
+
+    test_case "APP suspend enable refuses settings it can't use, and while on-demand is on"
+    while IFS= read -r SETTINGS; do
+        lpod_status demo suspend enable --stdin --json <<< "$SETTINGS"
+        exited_with 1
+    done <<'CASES'
+nonsense
+{"containers": ["demo-app"], "after": "15min", "visits": "/tmp/demo.log"}
+{"containers": ["glance"], "after": "15min", "visits": "/tmp/demo.log"}
+{"containers": ["demo-valkey"], "after": "30s", "visits": "/tmp/demo.log"}
+{"containers": ["demo-valkey"], "after": "15min", "visits": "demo.log"}
+{"containers": ["demo-valkey"], "after": "15min", "visits": "/tmp/demo\nExecStart=/bin/sh"}
+{"containers": ["demo-valkey"], "after": "15min", "idle_command": {"container": "glance", "command": "true"}, "visits": "/tmp/demo.log"}
+CASES
+
+    lpod_status demo suspend enable --json <<< "$SUSPEND"
+    exited_with 1
+    said "with --stdin"
+    : > "${SUSPEND_UNITS}/demo-ondemand.socket"
+    lpod_status demo suspend enable --stdin --json <<< "$SUSPEND"
+    exited_with 1
+    said "lpod demo ondemand disable --json"
+    holds "a unit was written" test ! -e "${SUSPEND_UNITS}/demo-suspend.timer"
+    calls_like "^systemctl" 0
+
+    test_case "APP suspend tick pauses the containers once it's quiet, and wake starts them again"
+    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+    forget_calls
+    lpod demo suspend tick --json && check '.action == "pause" and .containers == ["demo-valkey"]'
+    calls_like "^systemctl --user stop (-- )?demo-valkey.service$" 1
+    calls_like "^systemctl --user --no-block start (-- )?demo-suspend.path$" 1
+    holds "the state isn't only the owner's" test "$(stat -c %a "$SUSPEND_STATE")" == 600
+    lpod demo suspend status --json
+    check '.suspend | .paused == ["demo-valkey"] and .paused_at != null and .last.action == "pause"'
+    lpod demo suspend tick --json && check '.action == "keep" and .reason == "still quiet"'
+    calls_like "^systemctl --user stop" 1
+    forget_calls
+    lpod demo suspend wake --json && check '.action == "wake" and .containers == ["demo-valkey"]'
+    calls_like "^systemctl --user --no-block stop (-- )?demo-suspend.path$" 1
+    calls_like "^systemctl --user start (-- )?demo-valkey.service$" 1
+    lpod demo suspend status --json
+    check '.suspend | .paused == [] and .paused_at == null and .last.action == "wake"'
+
+    test_case "APP suspend tick keeps what runs while there were visits"
+    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+    mkdir -p "${WORK}/visits" && : > "$VISITS"
+    forget_calls
+    lpod demo suspend tick --json && check '.action == "keep"'
+    calls_like "^systemctl --user (--no-block )?(stop|start)" 0
+    rm -f "$VISITS"
+
+    test_case "APP down forgets what suspend paused, so a visit doesn't start it"
+    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+    lpod demo suspend tick --json
+    forget_calls
+    lpod demo down --json && check '.ok'
+    calls_like "^systemctl --user stop (-- )?demo-app.service demo-valkey.service demo-suspend.path$" 1
+    holds "the state is still there" test ! -e "$SUSPEND_STATE"
+    lpod demo suspend wake --json && check '.action == "keep"'
+    calls_like "^systemctl --user start" 0
+
+    test_case "APP suspend disable starts what it paused, and removes its units and state"
+    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+    lpod demo suspend tick --json
+    forget_calls
+    lpod demo suspend disable --json && check '.ok'
+    calls_like "^systemctl --user start (-- )?demo-valkey.service$" 1
+    calls_like "^systemctl --user disable --now (-- )?demo-suspend.timer demo-suspend.path$" 1
+
+    for UNIT in demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path; do
+        holds "${UNIT} is still there" test ! -e "${SUSPEND_UNITS}/${UNIT}"
+    done
+
+    holds "the state is still there" test ! -e "$SUSPEND_STATE"
+    lpod demo suspend status --json
+    check '.suspend.enabled == false'
+
+    test_case "APP remove removes suspend's units and state, without starting what it paused"
+    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+    lpod demo suspend tick --json
+    forget_calls
+    lpod demo remove --json && check '.ok'
+    calls_like "^systemctl --user disable --now (-- )?demo-suspend.timer demo-suspend.path$" 1
+    calls_like "^systemctl --user start" 0
+    holds "demo-suspend.timer is still there" test ! -e "${SUSPEND_UNITS}/demo-suspend.timer"
+    holds "the state is still there" test ! -e "$SUSPEND_STATE"
+fi
+
 test_case "APP logs reads the journal of the application's containers"
 lpod demo logs --json
 check '(.entries | length) == 2 and .entries[0].unit == "glance" and .entries[0].priority == 3'

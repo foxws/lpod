@@ -16,6 +16,7 @@ import (
 	"github.com/foxws/lpod/internal/quadlet"
 	"github.com/foxws/lpod/internal/routes"
 	"github.com/foxws/lpod/internal/runner"
+	"github.com/foxws/lpod/internal/suspend"
 	"github.com/foxws/lpod/internal/systemd"
 	"github.com/foxws/lpod/internal/timers"
 )
@@ -41,6 +42,7 @@ var appActions = map[string][]string{
 	"redeploy": nil,
 	"remove":   nil,
 	"reload":   nil,
+	"suspend":  nil,
 }
 
 // appSubcommands are the actions lpod answers in Go only with a
@@ -56,9 +58,10 @@ var appSubcommands = map[string]string{
 // subcommand, such as "run", is still the application: "lpod demo timers
 // set --stdin --json" runs as "lpod _app timers set --stdin --json -- demo".
 var subcommandsFirst = map[string][]string{
-	"timers": {"set", "remove", "run"},
-	"files":  {"write", "remove"},
-	"secret": {"add"},
+	"timers":  {"set", "remove", "run"},
+	"files":   {"write", "remove"},
+	"secret":  {"add"},
+	"suspend": {"enable", "disable", "status", "tick", "wake"},
 }
 
 // listingNames are the listings an application may be named like, as in
@@ -194,7 +197,7 @@ func newApp() *cobra.Command {
 	}
 
 	status.Flags().Bool("json", false, "print it as JSON, which is the only way it prints it")
-	app.AddCommand(status, newAppFiles(), newAppLogs(), newAppTimers(), newAppRoutes(), newAppOnDemand(), newAppSecret())
+	app.AddCommand(status, newAppFiles(), newAppLogs(), newAppTimers(), newAppRoutes(), newAppOnDemand(), newAppSecret(), newAppSuspend())
 	app.AddCommand(newAppStart("up"), newAppStart("restart"), newAppDown(), newAppRedeploy(), newAppRemove(), newAppReload())
 
 	return app
@@ -551,6 +554,7 @@ func actor() applications.Actor {
 		Podman:     podmanClient,
 		Systemd:    systemdClient,
 		UnitDir:    systemd.UnitDir(rootful(), os.Getenv),
+		SuspendDir: suspend.StateDir(rootful(), os.Getenv("HOME")),
 		Executable: executable,
 	}
 }
@@ -686,7 +690,7 @@ func newAppRemove() *cobra.Command {
 				return err
 			}
 
-			remover := applications.Remover{Editor: editor(), Timers: timerMachine(), Dirs: quadlet.SearchDirs(rootful())}
+			remover := applications.Remover{Editor: editor(), Timers: timerMachine(), Suspend: suspendMachine(), Dirs: quadlet.SearchDirs(rootful())}
 
 			if err := remover.Remove(cmd.Context(), app, app.All, options); err != nil {
 				return err

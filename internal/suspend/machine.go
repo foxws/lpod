@@ -1,0 +1,501 @@
+package suspend
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/foxws/lpod/internal/atomicfile"
+	"github.com/foxws/lpod/internal/contract"
+	"github.com/foxws/lpod/internal/marker"
+	"github.com/foxws/lpod/internal/podman"
+	"github.com/foxws/lpod/internal/systemd"
+)
+
+// timeout is how long a command waits for Podman and systemd, which
+// includes stopping and starting containers.
+const timeout = 5 * time.Minute
+
+// prefix starts the line of the timer with the settings.
+const prefix = "# lpod-suspend: "
+
+// Application is what suspend needs of an application: its name, its main
+// unit, and its container Quadlets by their names without ".container",
+// with their units.
+type Application struct {
+	Name string
+	Main string
+	// MainContainer is the main unit's container Quadlet, which never
+	// pauses, or "" for a pod's or a kube's.
+	MainContainer string
+	Containers    map[string]string
+}
+
+// Machine runs suspend on the host.
+type Machine struct {
+	Podman  podman.Client
+	Systemd systemd.Client
+	// UnitDir is where the units go (systemd.UnitDir), and StateDir where
+	// the state does (StateDir).
+	UnitDir  string
+	StateDir string
+	// Executable is lpod's own path, which the units run.
+	Executable string
+	Now        func() time.Time
+}
+
+// The units of an application's suspend.
+func timerUnit(app string) string   { return app + "-suspend.timer" }
+func serviceUnit(app string) string { return app + "-suspend.service" }
+func wakeUnit(app string) string    { return app + "-suspend-wake.service" }
+
+// PathUnit is the unit that watches the visits file while suspend paused
+// something, which "lpod APP down" stops.
+func PathUnit(app string) string { return app + "-suspend.path" }
+
+// allUnits are all of an application's suspend units.
+func allUnits(app string) []string {
+	return []string{timerUnit(app), serviceUnit(app), wakeUnit(app), PathUnit(app)}
+}
+
+// Read returns the settings of the application app's suspend, or nil when
+// it's off.
+func (m Machine) Read(app string) (*Settings, error) {
+	line, err := marker.Read(filepath.Join(m.UnitDir, timerUnit(app)), prefix)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && line == "") {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+
+	var settings Settings
+	if err := json.Unmarshal([]byte(line), &settings); err != nil {
+		return nil, fmt.Errorf("lpod can't read the settings of %s: %w", timerUnit(app), err)
+	}
+
+	return &settings, nil
+}
+
+// errOnDemand is the message for suspend while on-demand is on.
+func errOnDemand(app string) error {
+	return fmt.Errorf("%s is on demand. Turn that off first, with: lpod %s ondemand disable --json", app, app) //nolint:staticcheck // printed as it is
+}
+
+// Enable turns suspend on for the application app with the settings on r,
+// for "lpod APP suspend enable --stdin --json". It checks them, names them
+// with a new ID, writes the units and starts the timer. When suspend was on
+// already, what it paused starts again first, and its state goes.
+func (m Machine) Enable(ctx context.Context, app Application, r io.Reader) error {
+	data, err := io.ReadAll(io.LimitReader(r, 64*1024+1))
+	if err != nil {
+		return err
+	}
+
+	var settings Settings
+	if len(data) > 64*1024 || json.Unmarshal(data, &settings) != nil {
+		return errors.New(`Pass {"containers": [...], "after": ..., "visits": ...} on stdin.`) //nolint:staticcheck // printed as it is
+	}
+
+	bases := make([]string, 0, len(app.Containers))
+	for base := range app.Containers {
+		bases = append(bases, base)
+	}
+
+	if err := settings.Check(bases, app.MainContainer); err != nil {
+		return err
+	}
+
+	if _, err := os.Stat(filepath.Join(m.UnitDir, app.Name+"-ondemand.socket")); err == nil {
+		return errOnDemand(app.Name)
+	}
+
+	if settings.ID, err = NewID(); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	// What suspend paused before starts again, so new settings start from
+	// what the user has...
+	if err := m.wakeAll(ctx, app); err != nil {
+		return err
+	}
+
+	for name, content := range Units(app.Name, settings, m.Executable) {
+		if err := atomicfile.Write(filepath.Join(m.UnitDir, name), content); err != nil {
+			return err
+		}
+	}
+
+	if err := m.Systemd.DaemonReload(ctx); err != nil {
+		return err
+	}
+
+	return m.Systemd.EnableNow(ctx, timerUnit(app.Name))
+}
+
+// Disable turns suspend off for the application app, for "lpod APP suspend
+// disable --json": what it paused starts again, and its units and state go.
+func (m Machine) Disable(ctx context.Context, app Application) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	if err := m.wakeAll(ctx, app); err != nil {
+		return err
+	}
+
+	return m.Remove(ctx, app.Name)
+}
+
+// Remove removes the units and the state of the application app's
+// suspend, without starting anything, for "lpod APP remove".
+func (m Machine) Remove(ctx context.Context, app string) error {
+	settings, err := m.Read(app)
+	if err != nil {
+		return err
+	}
+
+	if settings == nil {
+		return m.Clear(app)
+	}
+
+	// A unit systemd doesn't know any more has nothing to stop...
+	_ = m.Systemd.DisableNow(ctx, timerUnit(app), PathUnit(app))
+
+	for _, unit := range allUnits(app) {
+		if err := os.Remove(filepath.Join(m.UnitDir, unit)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+
+	if err := m.Clear(app); err != nil {
+		return err
+	}
+
+	return m.Systemd.DaemonReload(ctx)
+}
+
+// Clear forgets what suspend paused for the application app, for "lpod APP
+// down", so a visit doesn't start what the user stopped.
+func (m Machine) Clear(app string) error {
+	path, err := StatePath(m.StateDir, app)
+	if err != nil {
+		return err
+	}
+
+	return Clear(path)
+}
+
+// wakeAll starts what suspend paused for the application app, when it's
+// on and paused something, and forgets it.
+func (m Machine) wakeAll(ctx context.Context, app Application) error {
+	settings, err := m.Read(app.Name)
+	if err != nil || settings == nil {
+		return err
+	}
+
+	path, err := StatePath(m.StateDir, app.Name)
+	if err != nil {
+		return err
+	}
+
+	state, err := LoadState(path, settings.ID)
+	if err != nil {
+		return err
+	}
+
+	if len(state.Paused) > 0 {
+		if err := m.act(ctx, app, Decision{Action: Wake, Containers: state.Paused}); err != nil {
+			return err
+		}
+	}
+
+	return Clear(path)
+}
+
+// Tick decides what to do now for the application app, and does it, for
+// "lpod APP suspend tick", which its timer runs every minute. With visited,
+// as from "lpod APP suspend wake", it decides as if there was a visit now.
+func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decision, error) {
+	settings, err := m.Read(app.Name)
+	if err != nil {
+		return Decision{}, err
+	}
+
+	if settings == nil {
+		return Decision{Action: Keep, Containers: []string{}, Reason: "suspend isn't on"}, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	path, err := StatePath(m.StateDir, app.Name)
+	if err != nil {
+		return Decision{}, err
+	}
+
+	unlock, err := lock(path)
+	if err != nil {
+		return Decision{}, err
+	}
+	defer unlock()
+
+	state, err := LoadState(path, settings.ID)
+	if err != nil {
+		return Decision{}, err
+	}
+
+	host, err := m.host(ctx, app, *settings, state)
+	if err != nil {
+		return Decision{}, err
+	}
+
+	if visited {
+		host.LastVisit = host.Now
+	}
+
+	decision := Decide(host)
+
+	if decision.Action == CheckIdle {
+		idle, reason := m.idle(ctx, app, *settings.IdleCommand)
+		host.Idle, host.IdleReason = &idle, reason
+		decision = Decide(host)
+	}
+
+	if err := m.act(ctx, app, decision); err != nil {
+		return decision, err
+	}
+
+	return decision, state.Record(decision, host.Now, host.MainInvocation).Save(path)
+}
+
+// lock waits until no other tick or wake of the application whose state is
+// at path runs, as when a visit comes while the timer's tick runs, so they
+// take turns, and returns what lets the next one go.
+func lock(path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+
+	file, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+		_ = file.Close()
+
+		return nil, err
+	}
+
+	// Closing the file lets the lock go...
+	return func() { _ = file.Close() }, nil
+}
+
+// host reads what Decide looks at.
+func (m Machine) host(ctx context.Context, app Application, settings Settings, state State) (Host, error) {
+	after, err := ParseDuration(settings.After)
+	if err != nil {
+		return Host{}, err
+	}
+
+	asked := []string{app.Main}
+	for _, base := range settings.Containers {
+		if unit := app.Containers[base]; unit != "" {
+			asked = append(asked, unit)
+		}
+	}
+
+	shown, err := m.Systemd.Show(ctx, asked, "ActiveState", "InvocationID", "ActiveEnterTimestamp")
+	if err != nil {
+		return Host{}, err
+	}
+
+	main := systemd.ByID(shown, app.Main)
+
+	host := Host{
+		Now:              m.Now(),
+		MainActive:       systemd.Active(shown, app.Main),
+		MainSince:        systemd.Timestamp(main["ActiveEnterTimestamp"]),
+		MainInvocation:   main["InvocationID"],
+		After:            after,
+		HasIdleCommand:   settings.IdleCommand != nil,
+		Paused:           state.Paused,
+		PausedAt:         state.PausedAt,
+		PausedInvocation: state.PausedInvocation,
+	}
+
+	for _, base := range settings.Containers {
+		if systemd.Active(shown, app.Containers[base]) {
+			host.Running = append(host.Running, base)
+		}
+	}
+
+	if info, err := os.Stat(settings.Visits); err == nil {
+		host.LastVisit = info.ModTime()
+	}
+
+	return host, nil
+}
+
+// idle runs the idle command in its container, and says whether it said
+// there's no work left, with the first line it printed when there is. A
+// container that doesn't run has no work to do, and a command that can't
+// run says there's work, so suspend errs on the side of running.
+func (m Machine) idle(ctx context.Context, app Application, command IdleCommand) (bool, string) {
+	unit := app.Containers[command.Container]
+
+	containers, err := m.Podman.Containers(ctx)
+	if err != nil {
+		return false, "can't read the containers: " + err.Error()
+	}
+
+	name := ""
+	for _, container := range containers {
+		if container.Unit() == unit && container.State == "running" && len(container.Names) > 0 {
+			name = container.Names[0]
+		}
+	}
+
+	if name == "" {
+		return true, ""
+	}
+
+	var stdout, stderr bytes.Buffer
+
+	code, err := m.Podman.Exec(ctx, podman.Exec{Container: name, Command: []string{"sh", "-c", command.Command}}, nil, &stdout, &stderr)
+	if err != nil || podman.IsExecError(code, stderr.String()) {
+		return false, "the idle command didn't run: " + firstLine(stderr.String(), fmt.Sprint(err))
+	}
+
+	return code == 0, firstLine(stdout.String(), fmt.Sprintf("it exited with %d", code))
+}
+
+// firstLine is the first line of s, or otherwise when s has none.
+func firstLine(s, otherwise string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	if line == "" {
+		return otherwise
+	}
+
+	return line
+}
+
+// act does what decision says: it stops the containers to pause and starts
+// watching the visits file, or starts the ones to wake and stops watching
+// it, waiting for systemd.
+func (m Machine) act(ctx context.Context, app Application, decision Decision) error {
+	var containers []string
+	for _, base := range decision.Containers {
+		if unit := app.Containers[base]; unit != "" {
+			containers = append(containers, unit)
+		}
+	}
+
+	switch decision.Action {
+	case Pause:
+		if err := m.Systemd.Act(ctx, "stop", true, containers...); err != nil {
+			return err
+		}
+
+		return m.Systemd.Act(ctx, "start", false, PathUnit(app.Name))
+	case Wake:
+		// Stop watching first: a visit while they start is one too many...
+		_ = m.Systemd.Act(ctx, "stop", false, PathUnit(app.Name))
+
+		if len(containers) == 0 {
+			return nil
+		}
+
+		return m.Systemd.Act(ctx, "start", true, containers...)
+	}
+
+	return nil
+}
+
+// Units are the units of the application app's suspend with settings,
+// which run lpod at executable, by their file names.
+func Units(app string, settings Settings, executable string) map[string]string {
+	stored, _ := json.Marshal(settings)
+	header := "# Written by \"lpod " + app + " suspend enable\". See \"Suspend\" in lpod's docs/commands.md.\n"
+	lpod := systemdWord(executable) + " " + app + " suspend "
+
+	return map[string]string{
+		timerUnit(app): header + prefix + string(stored) + "\n" +
+			"[Unit]\nDescription=" + app + " suspend check\n\n" +
+			"[Timer]\nOnCalendar=minutely\nUnit=" + serviceUnit(app) + "\n\n" +
+			"[Install]\nWantedBy=timers.target\n",
+		serviceUnit(app): header +
+			"[Unit]\nDescription=" + app + " suspend check\n\n" +
+			"[Service]\nType=oneshot\nExecStart=" + lpod + "tick --json\n",
+		wakeUnit(app): header +
+			"[Unit]\nDescription=" + app + " suspend wake\n\n" +
+			"[Service]\nType=oneshot\nExecStart=" + lpod + "wake --json\n",
+		PathUnit(app): header +
+			"[Unit]\nDescription=" + app + " suspend visits\n\n" +
+			"[Path]\nPathModified=" + settings.Visits + "\nUnit=" + wakeUnit(app) + "\n",
+	}
+}
+
+// systemdWord quotes word for a command line of a unit, where "%" starts a
+// specifier and "$" a variable.
+func systemdWord(word string) string {
+	word = strings.ReplaceAll(word, `\`, `\\`)
+	word = strings.ReplaceAll(word, `"`, `\"`)
+	word = strings.ReplaceAll(word, "%", "%%")
+	word = strings.ReplaceAll(word, "$", "$$")
+
+	return `"` + word + `"`
+}
+
+// Status is what "lpod APP suspend status --json" prints: whether it's
+// on, its settings, what it paused and when, and its last decision.
+func (m Machine) Status(app string) (contract.AppSuspend, error) {
+	payload := contract.AppSuspend{Contract: contract.Current, Suspend: contract.SuspendStatus{Containers: []string{}, Paused: []string{}}}
+
+	settings, err := m.Read(app)
+	if err != nil || settings == nil {
+		return payload, err
+	}
+
+	path, err := StatePath(m.StateDir, app)
+	if err != nil {
+		return payload, err
+	}
+
+	state, err := LoadState(path, settings.ID)
+	if err != nil {
+		return payload, err
+	}
+
+	status := &payload.Suspend
+	status.Enabled, status.Containers = true, settings.Containers
+	status.After, status.Visits = &settings.After, &settings.Visits
+
+	if settings.IdleCommand != nil {
+		status.IdleCommand = &contract.SuspendIdleCommand{Container: settings.IdleCommand.Container, Command: settings.IdleCommand.Command}
+	}
+
+	status.Paused, status.PausedAt = state.Paused, contract.Time{Time: state.PausedAt}
+
+	if state.Last != nil {
+		containers := state.Last.Containers
+		if containers == nil {
+			containers = []string{}
+		}
+
+		status.Last = &contract.SuspendDecision{Action: string(state.Last.Action), Containers: containers, Reason: state.Last.Reason, At: contract.Time{Time: state.LastAt}}
+	}
+
+	return payload, nil
+}

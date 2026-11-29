@@ -3,6 +3,8 @@ package applications
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/foxws/lpod/internal/images"
 	"github.com/foxws/lpod/internal/ondemand"
 	"github.com/foxws/lpod/internal/podman"
+	"github.com/foxws/lpod/internal/suspend"
 	"github.com/foxws/lpod/internal/systemd"
 )
 
@@ -29,8 +32,12 @@ const (
 type Actor struct {
 	Podman  podman.Client
 	Systemd systemd.Client
-	// UnitDir is where the on-demand socket is (systemd.UnitDir).
+	// UnitDir is where the on-demand socket and suspend's units are
+	// (systemd.UnitDir).
 	UnitDir string
+	// SuspendDir is where suspend keeps what it paused (suspend.StateDir),
+	// which "down" forgets. None is forgotten when it's "".
+	SuspendDir string
 	// Executable is lpod's own path, which the transient unit of "redeploy
 	// --no-block" runs.
 	Executable string
@@ -107,7 +114,37 @@ func (a Actor) Stop(ctx context.Context, app Resolved, wait bool) error {
 	ctx, cancel := context.WithTimeout(ctx, actTimeout)
 	defer cancel()
 
-	return a.Systemd.Act(ctx, "stop", wait, app.Services...)
+	units, err := a.forgetSuspend(app)
+	if err != nil {
+		return err
+	}
+
+	return a.Systemd.Act(ctx, "stop", wait, units...)
+}
+
+// forgetSuspend forgets what suspend paused for the application app, so a
+// visit doesn't start what the user stops, and returns its services with
+// suspend's path unit, which watches for that visit, when it has one.
+func (a Actor) forgetSuspend(app Resolved) ([]string, error) {
+	if a.SuspendDir == "" {
+		return app.Services, nil
+	}
+
+	path, err := suspend.StatePath(a.SuspendDir, app.Name)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := suspend.Clear(path); err != nil {
+		return nil, err
+	}
+
+	unit := suspend.PathUnit(app.Name)
+	if _, err := os.Stat(filepath.Join(a.UnitDir, unit)); err != nil {
+		return app.Services, nil
+	}
+
+	return append(slices.Clone(app.Services), unit), nil
 }
 
 // ForceStop stops every service of the application app right away, for
@@ -119,7 +156,12 @@ func (a Actor) ForceStop(ctx context.Context, app Resolved) error {
 	ctx, cancel := context.WithTimeout(ctx, actTimeout)
 	defer cancel()
 
-	if err := a.Systemd.Act(ctx, "stop", false, app.Services...); err != nil {
+	units, err := a.forgetSuspend(app)
+	if err != nil {
+		return err
+	}
+
+	if err := a.Systemd.Act(ctx, "stop", false, units...); err != nil {
 		return err
 	}
 
