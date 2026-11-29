@@ -261,3 +261,20 @@ func TestPassThroughsKeepTheArgumentsAndTheExitCode(t *testing.T) {
 		t.Errorf("got %v, %d, %q and %q", ported, code, stdout.String(), stderr.String())
 	}
 }
+
+func TestPassThroughsExitQuietlyWhenASignalStopsTheCommand(t *testing.T) {
+	dir := t.TempDir()
+	fake := dir + "/podman"
+
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nkill -PIPE $$\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("LPOD_PODMAN_BINARY", fake)
+
+	var stdout, stderr bytes.Buffer
+
+	if code, _ := run(context.Background(), []string{"list"}, &stdout, &stderr); code != 128+13 || stderr.Len() != 0 {
+		t.Errorf("got %d and %q, want 141 and nothing", code, stderr.String())
+	}
+}

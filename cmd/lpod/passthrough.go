@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
+	"os/exec"
 	"strconv"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -16,6 +19,22 @@ type exitCode int
 // Error says what the code is, for a log.
 func (e exitCode) Error() string {
 	return "exited with " + strconv.Itoa(int(e))
+}
+
+// signalled says whether err is of a command a signal stopped, such as
+// SIGPIPE, and which signal.
+func signalled(err error) (int, bool) {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return 0, false
+	}
+
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() {
+		return 0, false
+	}
+
+	return int(status.Signal()), true
 }
 
 // passThrough is a command of lpod that runs another one with the user's
@@ -58,7 +77,11 @@ func newPassThroughs() []*cobra.Command {
 				}
 
 				code, err := runner.Stream(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr(), name, append(command, args...)...)
-				if err != nil {
+				if signal, ok := signalled(err); ok {
+					// As a shell says it, quietly: such as when the reader
+					// of "lpod list | head" stops reading...
+					return exitCode(128 + signal)
+				} else if err != nil {
 					return err
 				}
 
