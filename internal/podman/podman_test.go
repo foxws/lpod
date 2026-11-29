@@ -468,3 +468,13 @@ func TestCreateSecretPassesTheValueOnStdin(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestExportVolumeSaysWhenTheReaderStopped(t *testing.T) {
+	client := Client{Binary: "podman", Stream: func(context.Context, io.Reader, io.Writer, io.Writer, string, ...string) (int, error) {
+		return 0, errors.New("podman: signal: broken pipe")
+	}}
+
+	if err := client.ExportVolume(context.Background(), "demo-data", io.Discard); err == nil || err.Error() != "the archive's reader stopped reading before its end" {
+		t.Errorf("got %v", err)
+	}
+}
