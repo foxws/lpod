@@ -119,6 +119,8 @@ function install_quadlets {
 
 case "$*" in
     "quadlet list --format json") sed "s|@QUADLETS@|${HOST}/quadlets|g" "$HOST/quadlet-list.json" ;;
+    # The table people read, as "lpod list" passes it on...
+    "quadlet list") jq -r '"NAME\tUNIT NAME", (.[] | "\(.Name)\t\(.UnitName)")' "$HOST/quadlet-list.json" ;;
     "ps --all --format json") cat "$HOST/ps.json" ;;
     "ps --all --quiet") jq -r '.[].Id[0:12]' "$HOST/ps.json" ;;
     "ps --all --format {{.State}}") jq -r '.[].State' "$HOST/ps.json" ;;

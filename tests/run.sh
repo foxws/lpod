@@ -1631,6 +1631,33 @@ said "Unknown driver: vault. Use file, pass or shell."
 lpod secret rm db-password --json && check '.ok'
 calls_like "^podman secret rm (-- )?db-password$" 1
 
+test_case "list, print and reload pass the rest of the line on, with the exit code"
+lpod list
+holds "lpod list didn't print Podman's table: ${OUTPUT}" grep -q '^demo-app.container' <<< "$OUTPUT"
+calls "podman quadlet list" 1
+lpod print demo-app.container
+holds "lpod print didn't print the Quadlet: ${OUTPUT}" grep -qx 'Image=ghcr.io/example/demo:4' <<< "$OUTPUT"
+lpod_status print ghost.container
+exited_with 125
+said "no such quadlet ghost.container"
+lpod reload
+calls "systemctl --user daemon-reload" 1
+
+test_case "secrets and secret print a table and a line without --json"
+
+# The bash script's table needs column, from util-linux, which lpod in Go
+# doesn't...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    lpod secrets
+    holds "lpod secrets didn't print the table: ${OUTPUT}" grep -qE '^SECRET +DRIVER +USED BY' <<< "$OUTPUT"
+    holds "lpod secrets didn't list backup-s3-key's driver" grep -qE '^backup-s3-key +pass' <<< "$OUTPUT"
+fi
+
+lpod secret create db-password --stdin < <(printf 's3cret')
+holds "secret create said: ${OUTPUT}" test "$OUTPUT" == "Secret db-password created."
+lpod secret rm db-password
+holds "secret rm said: ${OUTPUT}" test "$OUTPUT" == "Secret db-password removed."
+
 test_case "volume export streams the volume's archive, and nothing else"
 lpod volume export demo-data --json
 holds "the archive isn't what podman wrote: ${OUTPUT}" test "$OUTPUT" == "tar of demo-data"

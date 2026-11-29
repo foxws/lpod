@@ -56,6 +56,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 			return 1, true
 		}
 
+		// A command lpod ran for the user said what went wrong...
+		var code exitCode
+		if errors.As(err, &code) {
+			return int(code), true
+		}
+
 		// Nothing can be done when stderr itself fails...
 		_, _ = fmt.Fprintln(stderr, err)
 
