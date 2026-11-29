@@ -560,6 +560,15 @@ check 'first(.checks[] | select(.id == "podman")) == {"id": "podman", "status": 
 check 'first(.checks[] | select(.id == "storage")) | .status == "ok" and .message == "Podman stores images with the overlay driver"'
 check 'first(.checks[] | select(.id == "failed-services")) | .status == "ok" and .message == "No applications'"'"' services have failed (1 other unit(s) failed: app-nvidia\\x2dsettings\\x2dload@autostart.service)"'
 check '[.checks[] | select(.id == "proxy-certificate")] == []'
+keeps_contract doctor '.'
+keeps_contract doctor '.checks[0]'
+
+# lpod in Go checks for curl or wget, which self-update needs, and leaves
+# the proxy's certificate and APP_URL to Pods and the developer tools...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    check 'first(.checks[] | select(.id == "download")).status == "ok"'
+    check '[.checks[] | select(.id == "app-url")] == []'
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
     check 'first(.checks[] | select(.id == "linger")).status == "ok"'
