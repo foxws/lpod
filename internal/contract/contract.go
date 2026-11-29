@@ -428,6 +428,20 @@ type QuadletTag struct {
 	Commit string `json:"commit"`
 }
 
+// AppFileWrite is what "lpod APP files write NAME --stdin --json" prints
+// (app-files-write.json): the drop-in it wrote.
+type AppFileWrite struct {
+	Contract int     `json:"contract"`
+	File     AppFile `json:"file"`
+}
+
+// AppFilesRemove is what "lpod APP files remove NAME... --json" prints
+// (app-files-remove.json): the names it removed, as they were given.
+type AppFilesRemove struct {
+	Contract int      `json:"contract"`
+	Removed  []string `json:"removed"`
+}
+
 // Pods is what "lpod pods --json" prints (pods.json).
 type Pods struct {
 	Contract int   `json:"contract"`

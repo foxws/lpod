@@ -1115,12 +1115,51 @@ said "Unknown option: --force"
 test_case "APP files remove removes Quadlets and drop-ins, and reloads systemd once"
 mkdir -p "$DROPINS"
 printf '[Container]\n' > "${DROPINS}/old.conf"
-lpod demo files remove demo-valkey.container demo-app.container.d/old.conf --json
-check '. == {"contract": 1, "removed": ["demo-valkey.container", "demo-app.container.d/old.conf"]}'
-keeps_contract app-files-remove '.'
-calls "podman quadlet rm --force -- demo-valkey.container" 1
-calls "systemctl --user daemon-reload" 1
-holds "old.conf is still there" test ! -e "${DROPINS}/old.conf"
+
+# "podman quadlet rm" refuses a Quadlet of an application without
+# --recursive, which would remove the whole application, so the bash script
+# can't remove one. lpod in Go stops its unit and removes its file, as
+# Podman removes each Quadlet of an application...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    lpod demo files remove demo-valkey.container demo-app.container.d/old.conf --json
+    check '. == {"contract": 1, "removed": ["demo-valkey.container", "demo-app.container.d/old.conf"]}'
+    keeps_contract app-files-remove '.'
+    calls "systemctl --user stop -- demo-valkey.service" 1
+    calls_like "^podman quadlet rm" 0
+    calls "systemctl --user daemon-reload" 1
+    holds "old.conf is still there" test ! -e "${DROPINS}/old.conf"
+    holds "demo-valkey.container is still there" test ! -e "${LPOD_TEST_HOST}/quadlets/demo-valkey.container"
+    holds "demo-app.container went too" test -e "${LPOD_TEST_HOST}/quadlets/demo-app.container"
+else
+    lpod_status demo files remove demo-valkey.container demo-app.container.d/old.conf --json
+    exited_with 1
+    said "recursive option is not set"
+fi
+
+# A Quadlet installed on its own goes through podman quadlet rm...
+lpod glance files remove glance.container --json
+check '.removed == ["glance.container"]'
+calls_like "^podman quadlet rm --force -- glance.container$" 1
+
+test_case "APP secret add gives the main container a secret with a drop-in"
+lpod demo secret add demo-key --type env --target APP_KEY --json && check '.ok'
+holds "the secret's drop-in isn't as expected" test "$(cat "${DROPINS}/lpod-secret-demo-key.conf")" == $'[Container]\nSecret=demo-key,type=env,target=APP_KEY'
+lpod demo secret add demo-cert --type mount --json && check '.ok'
+holds "a mount secret's target isn't its name" grep -qx 'Secret=demo-cert,type=mount,target=demo-cert' "${DROPINS}/lpod-secret-demo-cert.conf"
+calls "systemctl --user daemon-reload" 2
+forget_calls
+
+for ARGS in "--x --type env --target X" "demo-key --type env" "demo-key --type env --target 1X" "demo-key --type file" "demo-key --type mount --target a,b"; do
+    # shellcheck disable=SC2086 # the flags are split on purpose
+    lpod_status demo secret add $ARGS --json
+    exited_with 1
+done
+
+lpod_status demo secret --json
+exited_with 1
+said "Usage: lpod APP secret add NAME"
+calls_like "^systemctl --user daemon-reload" 0
+holds "a refused secret add wrote a drop-in" test "$(find "$DROPINS" -name 'lpod-secret-*' | wc -l)" -eq 2
 
 test_case "APP files remove removes nothing when one name isn't the application's"
 mkdir -p "$DROPINS"
