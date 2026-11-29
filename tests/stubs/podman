@@ -203,7 +203,7 @@ case "$*" in
                 APP="$(jq -r --arg name "$NAME" 'first(.[] | select(.Name == $name) | .App) // empty' "$HOST/quadlet-list.json")"
 
                 if [ -n "$APP" ]; then
-                    echo "Error: refusing to remove application \"${APP}\": recursive option is not set" >&2
+                    echo "Error: unable to remove Quadlet: refusing to remove application \"${APP}\": recursive option is not set" >&2
 
                     exit 125
                 fi
