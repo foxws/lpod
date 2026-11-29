@@ -67,11 +67,10 @@ var subcommandsFirst = map[string][]string{
 var listingNames = []string{"containers", "images", "volumes", "networks", "journal", "events", "settings", "pods"}
 
 // hostCommands are lpod's commands of one host resource, such as "lpod
-// volume rm NAME --json", and the bash script's own words before a
-// service's name, such as "lpod reload" for systemd's daemon-reload. The
-// bash script never reads them as an application, even the ones lpod
-// doesn't answer in Go yet.
-var hostCommands = []string{"container", "image", "volume", "network", "quadlet", "proxy", "install", "remove", "uninstall", "list", "print", "reload"}
+// volume rm NAME --json". The bash script never reads them as an
+// application, even the ones lpod doesn't answer in Go yet, such as "lpod
+// proxy".
+var hostCommands = []string{"container", "image", "volume", "network", "quadlet", "proxy"}
 
 // asAppCommand returns args as the hidden application command when they're
 // "APP ACTION ... --json" with an action lpod answers in Go, and APP isn't

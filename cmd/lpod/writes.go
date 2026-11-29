@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"os/signal"
 	"os/user"
@@ -134,17 +135,27 @@ func newNetwork() *cobra.Command {
 	return newGroup("network", "Remove a network", "Usage: lpod network rm NAME --json", newRemove("network", networks.Remove))
 }
 
-// newSecret returns "lpod secret create NAME --stdin --json" and "lpod
-// secret rm NAME --json". Without --json, they're still the bash
-// script's.
+// newSecret returns "lpod secret create NAME --stdin [--json]" and "lpod
+// secret rm NAME [--json]", which say what they did as JSON, or a line.
 func newSecret() *cobra.Command {
 	options := secrets.CreateOptions{Driver: "file"}
+	var createJSON, removeJSON bool
+
+	done := func(cmd *cobra.Command, asJSON bool, line string) error {
+		if asJSON {
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		}
+
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), line)
+
+		return err
+	}
 
 	create := &cobra.Command{
-		Use:         "create NAME --stdin --json",
+		Use:         "create NAME --stdin",
 		Short:       "Create a secret from stdin, so its value never shows in the arguments",
 		Args:        cobra.ExactArgs(1),
-		Annotations: map[string]string{jsonOnly: "true", takesArgs: "true"},
+		Annotations: map[string]string{takesArgs: "true"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			podmanClient, _ := clients()
 
@@ -152,18 +163,46 @@ func newSecret() *cobra.Command {
 				return err
 			}
 
-			return contract.Write(cmd.OutOrStdout(), contract.Done())
+			return done(cmd, createJSON, "Secret "+args[0]+" created.")
 		},
 	}
 
-	create.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	create.Flags().BoolVar(&createJSON, "json", false, "print the result as JSON")
 	create.Flags().BoolVar(&options.Stdin, "stdin", false, "read the value from stdin, which is the only way it's read")
 	create.Flags().StringVar(&options.Driver, "driver", "file", "where Podman keeps it: file, pass or shell")
 	create.Flags().BoolVar(&options.Replace, "replace", false, "replace a secret of that name")
 
-	remove := newRemove("secret", secrets.Remove)
+	remove := &cobra.Command{
+		Use:         "rm NAME",
+		Short:       "Remove a secret",
+		Args:        cobra.ExactArgs(1),
+		Annotations: map[string]string{takesArgs: "true"},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			podmanClient, _ := clients()
 
-	return newGroup("secret", "Create or remove a secret", "Usage: lpod secret create NAME [--driver file|pass|shell] [--replace] --stdin [--json]", create, remove)
+			if err := secrets.Remove(cmd.Context(), podmanClient, args[0]); err != nil {
+				return err
+			}
+
+			return done(cmd, removeJSON, "Secret "+args[0]+" removed.")
+		},
+	}
+
+	remove.Flags().BoolVar(&removeJSON, "json", false, "print the result as JSON")
+
+	secret := &cobra.Command{
+		Use:   "secret",
+		Short: "Create or remove a secret",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return errors.New("Usage: lpod secret create NAME [--driver file|pass|shell] [--replace] --stdin [--json]") //nolint:staticcheck // printed as it is
+		},
+	}
+
+	secret.Flags().Bool("json", false, "print the result as JSON")
+	secret.AddCommand(create, remove)
+
+	return secret
 }
 
 // newSettingsSet returns "lpod settings set --json [--auto-update on|off]

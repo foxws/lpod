@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"strings"
 	"testing"
 )
@@ -83,7 +84,7 @@ func TestIsPorted(t *testing.T) {
 		{[]string{"settings", "set", "--auto-update", "on", "--json"}, true},
 		{[]string{"settings", "set", "--auto-update", "on"}, false},
 		{[]string{"secret", "create", "db-password", "--stdin", "--json"}, true},
-		{[]string{"secret", "create", "db-password", "--stdin"}, false},
+		{[]string{"secret", "create", "db-password", "--stdin"}, true},
 		{[]string{"secret", "rm", "db-password", "--json"}, true},
 		{[]string{"secret", "rm", "--all", "--json"}, true},
 		{[]string{"volume", "rm", "demo-data", "--json"}, true},
@@ -109,8 +110,11 @@ func TestIsPorted(t *testing.T) {
 		{[]string{"self-update", "v4.3.0", "--json"}, true},
 		{[]string{"self-upgrade", "main"}, true},
 		{[]string{"upgrade", "--json"}, true},
-		{[]string{"secrets"}, false},
-		{[]string{"secrets", "status", "--json"}, false},
+		{[]string{"secrets"}, true},
+		{[]string{"secrets", "status", "--json"}, true},
+		{[]string{"list"}, true},
+		{[]string{"install", "demo.container", "--replace"}, true},
+		{[]string{"reload"}, true},
 	}
 
 	for _, c := range cases {
@@ -237,5 +241,23 @@ func TestRunRefusesAnApplicationNameThatLooksLikeAFlag(t *testing.T) {
 		if !ported || code != 1 || stderr.String() != "Invalid application name: "+name+".\n" {
 			t.Errorf("%q: got %v, %d and %q", name, ported, code, stderr.String())
 		}
+	}
+}
+
+func TestPassThroughsKeepTheArgumentsAndTheExitCode(t *testing.T) {
+	dir := t.TempDir()
+	fake := dir + "/podman"
+
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho \"podman $*\"\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("LPOD_PODMAN_BINARY", fake)
+
+	var stdout, stderr bytes.Buffer
+
+	code, ported := run(context.Background(), []string{"install", "--replace", "demo.container"}, &stdout, &stderr)
+	if !ported || code != 3 || stdout.String() != "podman quadlet install --replace demo.container\n" || stderr.Len() != 0 {
+		t.Errorf("got %v, %d, %q and %q", ported, code, stdout.String(), stderr.String())
 	}
 }

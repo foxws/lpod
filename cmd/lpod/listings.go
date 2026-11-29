@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
@@ -92,8 +95,47 @@ func newListings() []*cobra.Command {
 			return pods.List(ctx, client)
 		}),
 		networksListing,
-		newListing("secrets", "List the secrets, without their values, with what uses them and what's missing", func(ctx context.Context, client podman.Client) (any, error) {
-			return secrets.List(ctx, client, quadlet.SearchDirs(rootful()))
-		}),
+		newSecrets(),
 	}
+}
+
+// newSecrets returns "lpod secrets [--json]": the secrets, without their
+// values, with what uses them and what's missing, as JSON or a table.
+func newSecrets() *cobra.Command {
+	var asJSON bool
+
+	command := &cobra.Command{
+		Use:   "secrets",
+		Short: "List the secrets, without their values, with what uses them and what's missing",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			podmanClient, _ := clients()
+
+			payload, err := secrets.List(cmd.Context(), podmanClient, quadlet.SearchDirs(rootful()))
+			if err != nil {
+				return err
+			}
+
+			if asJSON {
+				return contract.Write(cmd.OutOrStdout(), payload)
+			}
+
+			table := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+			_, _ = fmt.Fprintln(table, "SECRET\tDRIVER\tUSED BY")
+
+			for _, secret := range payload.Secrets {
+				_, _ = fmt.Fprintf(table, "%s\t%s\t%s\n", secret.Name, secret.Driver, strings.Join(secret.UsedBy, ", "))
+			}
+
+			for _, missing := range payload.Missing {
+				_, _ = fmt.Fprintf(table, "%s\t(missing)\t%s\n", missing.Name, strings.Join(missing.UsedBy, ", "))
+			}
+
+			return table.Flush()
+		},
+	}
+
+	command.Flags().BoolVar(&asJSON, "json", false, "print them as JSON")
+
+	return command
 }

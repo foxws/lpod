@@ -35,6 +35,7 @@ func newRoot(stdout io.Writer) *cobra.Command {
 	root.SetVersionTemplate("lpod {{.Version}}\n")
 	root.AddCommand(newVersion(), newHost(), newAutoUpdate(), newEvents(), newJournal(), newSettings(), newApps(), newApp(), newContainer(), newImage(), newVolume(), newNetwork(), newSecret(), newQuadlet(), newSelfUpdate(), newDoctor())
 	root.AddCommand(newListings()...)
+	root.AddCommand(newPassThroughs()...)
 
 	return root
 }
