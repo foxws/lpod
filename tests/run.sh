@@ -778,6 +778,20 @@ if [ -n "${LPOD_UNDER_TEST:-}" ]; then
     calls_like "^systemctl" 0
 fi
 
+# The bash script has no APP reload...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    test_case "APP reload reloads the main unit, as its Quadlet says"
+    lpod demo reload --json && check '.ok'
+    keeps_contract ok '.'
+    calls "systemctl --user reload -- demo-app.service" 1
+    lpod demo reload --no-block --json && check '.ok'
+    calls "systemctl --user --no-block reload -- demo-app.service" 1
+    calls_like "^podman (ps|stats)" 0
+    lpod_status ghost reload --json
+    exited_with 1
+    said "No application or Quadlet named ghost is installed."
+fi
+
 test_case "APP down --force kills every service, and clears its failed state"
 lpod demo down --force --json && check '.ok'
 calls_like "^systemctl --user --no-block stop (-- )?demo-app.service demo-valkey.service$" 1

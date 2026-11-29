@@ -40,6 +40,7 @@ var appActions = map[string][]string{
 	"restart":  nil,
 	"redeploy": nil,
 	"remove":   nil,
+	"reload":   nil,
 }
 
 // appSubcommands are the actions lpod answers in Go only with a
@@ -66,9 +67,11 @@ var subcommandsFirst = map[string][]string{
 var listingNames = []string{"containers", "images", "volumes", "networks", "journal", "events", "settings", "pods"}
 
 // hostCommands are lpod's commands of one host resource, such as "lpod
-// volume rm NAME --json". With --json, the bash script never reads them as
-// an application, even the ones lpod doesn't answer in Go yet.
-var hostCommands = []string{"container", "image", "volume", "network", "quadlet", "proxy"}
+// volume rm NAME --json", and the bash script's own words before a
+// service's name, such as "lpod reload" for systemd's daemon-reload. The
+// bash script never reads them as an application, even the ones lpod
+// doesn't answer in Go yet.
+var hostCommands = []string{"container", "image", "volume", "network", "quadlet", "proxy", "install", "remove", "uninstall", "list", "print", "reload", "doctor"}
 
 // asAppCommand returns args as the hidden application command when they're
 // "APP ACTION ... --json" with an action lpod answers in Go, and APP isn't
@@ -193,7 +196,7 @@ func newApp() *cobra.Command {
 
 	status.Flags().Bool("json", false, "print it as JSON, which is the only way it prints it")
 	app.AddCommand(status, newAppFiles(), newAppLogs(), newAppTimers(), newAppRoutes(), newAppOnDemand(), newAppSecret())
-	app.AddCommand(newAppStart("up"), newAppStart("restart"), newAppDown(), newAppRedeploy(), newAppRemove())
+	app.AddCommand(newAppStart("up"), newAppStart("restart"), newAppDown(), newAppRedeploy(), newAppRemove(), newAppReload())
 
 	return app
 }
@@ -698,6 +701,34 @@ func newAppRemove() *cobra.Command {
 	command.Flags().BoolVar(&options.Volumes, "volumes", false, "remove its volumes, with their data, that no other application uses")
 	command.Flags().BoolVar(&options.Images, "images", false, "remove its images that no other application uses")
 	command.Flags().BoolVar(&options.Secrets, "secrets", false, "remove its secrets that no other application uses")
+
+	return command
+}
+
+// newAppReload returns "lpod APP reload --json [--no-block]".
+func newAppReload() *cobra.Command {
+	var noBlock bool
+
+	command := &cobra.Command{
+		Use:   "reload APP --json",
+		Short: "Reload an application's main unit, as its Quadlet's ReloadCmd= or ReloadSignal= says",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := resolve(cmd, args[0])
+			if err != nil {
+				return err
+			}
+
+			if err := actor().Reload(cmd.Context(), app, !noBlock); err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	command.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	command.Flags().BoolVar(&noBlock, "no-block", false, "return without waiting for systemd")
 
 	return command
 }
