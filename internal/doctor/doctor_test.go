@@ -119,7 +119,7 @@ func statuses(report contract.Doctor) string {
 func TestCheckOnAHealthyHost(t *testing.T) {
 	report := Check(context.Background(), healthy(nil, nil, nil), "4.3.0")
 
-	want := "podman=ok cgroups=ok storage=ok jq=ok git=ok download=ok systemd=ok linger=ok runtime-dir=ok user-bus=ok cgroup-delegation=ok subids=ok ports=ok failed-services=ok"
+	want := "podman=ok cgroups=ok storage=ok jq=ok git=ok download=ok systemd=ok linger=ok runtime-dir=ok user-bus=ok cgroup-delegation=ok subids=ok ports=ok auto-update=ok failed-services=ok"
 	if got := statuses(report); got != want || report.Failures != 0 || report.Warnings != 0 || report.Lpod != "4.3.0" {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -139,7 +139,7 @@ func TestCheckFindsProblems(t *testing.T) {
 	m := healthy(map[string]string{
 		"podman info --format json":                                                      `{"store": {"graphDriverName": "vfs"}}`,
 		"loginctl show-user --property=Linger --value -- blue":                           "no\n",
-		"systemctl --user list-units --failed --plain --no-legend --type=service,socket": "glance.service loaded failed failed Glance\ndemo-ondemand.socket loaded failed failed x\napp-nvidia.service loaded failed failed y\n",
+		"systemctl --user list-units --failed --plain --no-legend --type=service,socket": "glance.service loaded failed failed Glance\ndemo-ondemand.socket loaded failed failed x\napp-nvidia.service loaded failed failed y\npodman-auto-update.service loaded failed failed z\n",
 	}, map[string]string{
 		"/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/cgroup.controllers": "cpu io\n",
 		"/etc/subgid": "someone:100000:65536\n",
@@ -150,8 +150,8 @@ func TestCheckFindsProblems(t *testing.T) {
 
 	report := Check(context.Background(), m, "4.3.0")
 
-	want := "podman=ok cgroups=fail storage=warn git=ok download=ok systemd=ok linger=warn runtime-dir=ok user-bus=warn cgroup-delegation=warn subids=fail ports=warn failed-services=warn"
-	if got := statuses(report); got != want || report.Failures != 2 || report.Warnings != 6 {
+	want := "podman=ok cgroups=fail storage=warn git=ok download=ok systemd=ok linger=warn runtime-dir=ok user-bus=warn cgroup-delegation=warn subids=fail ports=warn auto-update=warn failed-services=warn"
+	if got := statuses(report); got != want || report.Failures != 2 || report.Warnings != 7 {
 		t.Errorf("got  %s (%d, %d)\nwant %s", got, report.Failures, report.Warnings, want)
 	}
 
@@ -168,6 +168,10 @@ func TestCheckFindsProblems(t *testing.T) {
 		case "cgroup-delegation":
 			if !strings.HasPrefix(check.Message, "The memory pids cgroup controller(s)") {
 				t.Errorf("got %q", check.Message)
+			}
+		case "auto-update":
+			if check.Fix != "See why with: journalctl --user -u podman-auto-update.service -e" {
+				t.Errorf("got %+v", check)
 			}
 		case "linger":
 			if check.Fix != "loginctl enable-linger blue" {

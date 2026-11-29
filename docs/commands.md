@@ -325,6 +325,7 @@ The `tests/fixtures/contract-1` folder holds an example payload for each command
   - that the `memory` and `pids` cgroup controllers are delegated to your user, for limits and their stats;
   - your entries in `/etc/subuid` and `/etc/subgid`;
   - whether containers may publish ports 80 and 443 for the proxy (`net.ipv4.ip_unprivileged_port_start`);
+- that podman auto-update didn't fail on its last run, since lpod sets up its timer (`settings set`);
 - that no application's services have failed: the services of its Quadlets, and the on-demand and suspend units lpod writes for it. Other failed units, such as a desktop's, are listed without counting as a warning.
 
 It changes nothing. It prints how to fix each problem, and the commands that need root are for you to run. It exits with an error when it finds something that stops the services from running, and succeeds on warnings.

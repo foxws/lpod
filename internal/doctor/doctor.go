@@ -294,19 +294,43 @@ func hasSubIDs(readFile func(string) ([]byte, error), file, name, uid string) bo
 	return false
 }
 
+// autoUpdate is the service podman-auto-update.timer runs, whose schedule
+// and rollback "lpod settings set" changes.
+const autoUpdate = "podman-auto-update.service"
+
 // checkFailed lists the applications' units that failed, which stay down
 // until someone looks: their Quadlets' services, and the on-demand and
-// suspend units lpod writes. Other failed units, such as a desktop's, are
-// only counted. Without the Quadlets, every failed unit counts.
+// suspend units lpod writes. A failed podman auto-update is a check of its
+// own. Other failed units, such as a desktop's, are only counted. Without
+// the Quadlets, every failed unit counts.
 func checkFailed(ctx context.Context, m Machine, add func(string, string, string, string)) {
 	args := append(append([]string{}, m.Systemd.Systemctl[1:]...), "list-units", "--failed", "--plain", "--no-legend", "--type=service,socket")
 	out, _ := m.Systemd.Run(ctx, m.Systemd.Systemctl[0], args...)
 
+	journal := "journalctl --user"
+	if m.Rootful {
+		journal = "journalctl"
+	}
+
 	var failed []string
+	autoUpdateFailed := false
+
 	for line := range strings.SplitSeq(string(out), "\n") {
-		if fields := strings.Fields(line); len(fields) > 0 {
+		fields := strings.Fields(line)
+
+		switch {
+		case len(fields) == 0:
+		case fields[0] == autoUpdate:
+			autoUpdateFailed = true
+		default:
 			failed = append(failed, fields[0])
 		}
+	}
+
+	if autoUpdateFailed {
+		add(Warn, "auto-update", "podman auto-update failed on its last run, so some containers may not be on their newest image", "See why with: "+journal+" -u "+autoUpdate+" -e")
+	} else {
+		add(OK, "auto-update", "podman auto-update didn't fail on its last run", "")
 	}
 
 	own, others := failed, []string(nil)
@@ -332,11 +356,6 @@ func checkFailed(ctx context.Context, m Machine, add func(string, string, string
 		add(OK, "failed-services", "No applications' services have failed"+suffix, "")
 
 		return
-	}
-
-	journal := "journalctl --user"
-	if m.Rootful {
-		journal = "journalctl"
 	}
 
 	add(Warn, "failed-services", "These applications' services have failed: "+strings.Join(own, " ")+suffix, "See why with: "+journal+" -u SERVICE -e")

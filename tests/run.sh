@@ -588,6 +588,15 @@ lpod_status doctor --json
 check 'first(.checks[] | select(.id == "failed-services")) | .status == "warn" and .message == "These applications'"'"' services have failed: glance.service demo-ondemand.socket (1 other unit(s) failed: app-nvidia\\x2dsettings\\x2dload@autostart.service)"'
 check 'first(.checks[] | select(.id == "storage")) | .status == "warn" and (.fix | contains("podman system reset"))'
 
+# lpod in Go warns about a failed podman auto-update, whose timer lpod sets
+# up, where the bash script lists it with the other units...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    printf 'podman-auto-update.service\napp-nvidia\x2dsettings\x2dload@autostart.service\n' > "${LPOD_TEST_HOST}/failed-units"
+    lpod_status doctor --json
+    check 'first(.checks[] | select(.id == "auto-update")) | .status == "warn" and (.fix | contains("podman-auto-update.service"))'
+    check 'first(.checks[] | select(.id == "failed-services")) | .status == "ok" and (.message | contains("podman-auto-update") | not)'
+fi
+
 if [ "$(id -u)" -ne 0 ]; then
     check 'first(.checks[] | select(.id == "linger")) | .status == "warn" and (.fix | startswith("loginctl enable-linger"))'
     XDG_RUNTIME_DIR="" lpod_status doctor --json
