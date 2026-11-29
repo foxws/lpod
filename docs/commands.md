@@ -229,6 +229,34 @@ The app's container (or pod) is its main unit, as in the [JSON contract](#json-c
 
 The idle check needs the app's Quadlets to be installed as an application (`podman quadlet install --application`), so its units are known by name. The settings are kept on the `# lpod-ondemand:` line of the socket, so don't edit it by hand: run `enable` again instead.
 
+## Suspend
+
+`lpod APP suspend enable` pauses an application's background containers, such as a queue worker, Horizon or Vite, when nobody has visited it for a while and there's no work left, and starts them again on the next visit. The application itself keeps running, so a visit never waits for it. It's only in lpod in Go, and replaces [on-demand](#on-demand), which an application can't have at the same time.
+
+```bash
+echo '{"containers": ["hello-horizon", "hello-vite"], "after": "15min",
+       "idle_command": {"container": "hello-horizon", "command": "php artisan podman:idle"},
+       "visits": "/home/blue/.local/state/pods/visits/hello.log"}' \
+    | lpod hello suspend enable --stdin --json
+```
+
+| Key | Description |
+| --- | --- |
+| `containers` | The container Quadlets that pause, without `.container`: 1 to 20 of the application's own, never its main one |
+| `after` | How long it's quiet before they pause: a time span such as `15min` or `1h 30min`, from `1min` to `30d`. Quiet starts at the last visit, or when the main unit started, whichever is later |
+| `idle_command` | Optional: a `command` that runs with `sh -c` in one of the application's running `container`s, and exits with 0 when there's no work left. Anything else keeps the containers running, and the first line it prints is the reason `status` gives. A container that doesn't run has no work |
+| `visits` | The absolute path of a file the proxy writes a line to on each visit, such as an access log. Its modification time is the last visit |
+
+lpod writes these units:
+
+| File | Role |
+| --- | --- |
+| `APP-suspend.timer` | Every minute, starts `APP-suspend.service`. Its `# lpod-suspend:` line keeps the settings, so don't edit it by hand: run `enable` again instead |
+| `APP-suspend.service` | Runs `lpod APP suspend tick --json`, which pauses the containers once it's quiet, by stopping their units |
+| `APP-suspend.path`, `APP-suspend-wake.service` | Only while something is paused: a change to `visits` runs `lpod APP suspend wake --json`, which starts what was paused, and stops watching |
+
+Suspend only starts what it paused itself: not a container the user stopped, nor anything while the main unit doesn't run. It forgets what it paused when the main unit restarts (its `InvocationID` changes), and starts those containers again. `lpod APP down` forgets it too, so a visit doesn't start what the user stopped. What it paused is kept in `~/.local/state/lpod/suspend/APP.json` (`/var/lib/lpod/suspend` as root), readable by the user only. `enable` again starts what was paused, then replaces the settings. `lpod APP suspend disable` starts what was paused and removes the units, and `lpod APP remove` removes them with the application.
+
 ## JSON contract
 
 Tools such as Pods manage a host by running these commands over SSH. With `--json`, each one prints a single JSON object with a `contract` key, the version of the shapes below. A tool refuses a contract it doesn't know, and a breaking change to any of them bumps it. They need [jq](https://jqlang.org).
@@ -251,6 +279,9 @@ Tools such as Pods manage a host by running these commands over SSH. With `--jso
 | `lpod APP redeploy --json [--no-block]` | `{"ok": true}`. Pulls every image the application's containers use, except ones built on the host (`localhost/...`) and ones a container was created from by ID, then restarts its main unit, or wakes it when it's on demand and asleep. It stops at the first pull that fails, before restarting anything. With `--no-block`, a transient unit, `lpod-redeploy-APP` (with `APP` escaped as `systemd-escape` does), runs lpod itself to do the work, and logs to the journal |
 | `lpod APP secret add NAME --type env\|mount --target TARGET --json` | `{"ok": true}`. Writes the drop-in `lpod-secret-NAME.conf` for the application's main container, next to its Quadlet |
 | `lpod APP ondemand enable --json --port PORT --app-port PORT [...]` | `{"ok": true}`. Lets a socket start the application on its first request, and its units sleep when idle. See [On-demand](#on-demand) for the options |
+| `lpod APP suspend enable --stdin --json` | `{"ok": true}`. Pauses the application's background containers while it's quiet, with `{"containers", "after", "idle_command", "visits"}` on stdin. See [Suspend](#suspend). Only in lpod in Go |
+| `lpod APP suspend disable --json` | `{"ok": true}`. Starts what suspend paused, and removes its units and state |
+| `lpod APP suspend status --json` | `suspend`: whether it's `enabled`, the settings it was enabled with (`containers`, `after`, `idle_command` with its `container` and `command` or `null`, and `visits`), the containers it `paused` and `paused_at`, and its `last` decision: the `action` (`keep`, `pause` or `wake`), the `containers` it paused or woke, the `reason` and `at` when. The settings are `null` (`containers` empty) when it's off |
 | `lpod APP routes --json` | `routes`: the application's routes (see [Routes](#routes)), each with its `role`, `host`, `upstream`, whether it's the `main` one, and its `target`: the upstream, or the on-demand socket for the main route of an on-demand application |
 | `lpod APP routes set --stdin --json` | `{"ok": true}`. Replaces the application's routes with `{"routes": [{"role", "host", "upstream", "main", "via"}]}` on stdin, and applies them. An empty list removes them |
 | `lpod APP routes remove --json` | `{"ok": true}`. Removes the application's routes |

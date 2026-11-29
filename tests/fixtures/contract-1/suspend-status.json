@@ -1,0 +1,21 @@
+{
+    "contract": 1,
+    "suspend": {
+        "enabled": true,
+        "containers": ["hello-horizon", "hello-vite"],
+        "after": "15min",
+        "idle_command": {
+            "container": "hello-horizon",
+            "command": "php artisan podman:idle"
+        },
+        "visits": "/home/blue/.local/state/pods/visits/hello.log",
+        "paused": ["hello-horizon", "hello-vite"],
+        "paused_at": "2026-11-29T14:05:00+00:00",
+        "last": {
+            "action": "keep",
+            "containers": [],
+            "reason": "still quiet",
+            "at": "2026-11-29T14:30:00+00:00"
+        }
+    }
+}
