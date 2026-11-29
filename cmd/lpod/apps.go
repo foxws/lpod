@@ -39,6 +39,7 @@ var appActions = map[string][]string{
 	"down":     nil,
 	"restart":  nil,
 	"redeploy": nil,
+	"remove":   nil,
 }
 
 // appSubcommands are the actions lpod answers in Go only with a
@@ -192,7 +193,7 @@ func newApp() *cobra.Command {
 
 	status.Flags().Bool("json", false, "print it as JSON, which is the only way it prints it")
 	app.AddCommand(status, newAppFiles(), newAppLogs(), newAppTimers(), newAppRoutes(), newAppOnDemand(), newAppSecret())
-	app.AddCommand(newAppStart("up"), newAppStart("restart"), newAppDown(), newAppRedeploy())
+	app.AddCommand(newAppStart("up"), newAppStart("restart"), newAppDown(), newAppRedeploy(), newAppRemove())
 
 	return app
 }
@@ -664,6 +665,39 @@ func newAppRedeploy() *cobra.Command {
 
 	command.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
 	command.Flags().BoolVar(&noBlock, "no-block", false, "pull and restart in a transient unit, lpod-redeploy-APP, and return at once")
+
+	return command
+}
+
+// newAppRemove returns "lpod APP remove [--volumes] [--images] [--secrets]
+// --json".
+func newAppRemove() *cobra.Command {
+	var options applications.RemoveOptions
+
+	command := &cobra.Command{
+		Use:   "remove APP --json",
+		Short: "Stop an application and remove its Quadlets, and with the flags, the data no other application uses",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := resolve(cmd, args[0])
+			if err != nil {
+				return err
+			}
+
+			remover := applications.Remover{Editor: editor(), Timers: timerMachine(), Dirs: quadlet.SearchDirs(rootful())}
+
+			if err := remover.Remove(cmd.Context(), app, app.All, options); err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	command.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	command.Flags().BoolVar(&options.Volumes, "volumes", false, "remove its volumes, with their data, that no other application uses")
+	command.Flags().BoolVar(&options.Images, "images", false, "remove its images that no other application uses")
+	command.Flags().BoolVar(&options.Secrets, "secrets", false, "remove its secrets that no other application uses")
 
 	return command
 }

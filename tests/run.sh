@@ -1371,7 +1371,7 @@ test_case "APP remove removes the application's Quadlets after its timers, and n
 lpod demo remove --json && check '.ok'
 calls "podman quadlet rm --force --recursive -- demo" 1
 calls_like "^podman (volume|image|secret) rm" 0
-holds "the timers weren't removed before the Quadlets" test "$(grep -n 'disable --now demo-backup.timer' "$LPOD_TEST_LOG" | cut -d: -f1)" -lt "$(grep -n 'quadlet rm' "$LPOD_TEST_LOG" | cut -d: -f1)"
+holds "the timers weren't removed before the Quadlets" test "$(grep -nE 'disable --now (-- )?demo-backup.timer' "$LPOD_TEST_LOG" | cut -d: -f1)" -lt "$(grep -n 'quadlet rm' "$LPOD_TEST_LOG" | cut -d: -f1)"
 holds "demo-backup.timer is still there" test ! -e "$BACKUP_TIMER"
 
 test_case "APP remove removes a lone Quadlet by its file name"
@@ -1394,6 +1394,16 @@ forget_calls
 lpod demo remove --volumes --images --json && check '.ok'
 calls_like "^podman (volume|image) rm" 1
 calls "podman image rm -- ghcr.io/example/demo:4" 1
+
+# lpod in Go also keeps a volume another application mounts with Mount=
+# type=volume, and removes one of its own mounted that way...
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    printf '%s\n' '[Container]' 'Mount=type=volume,source=demo-logs,target=/logs' >> "${LPOD_TEST_HOST}/quadlets/demo-app.container"
+    forget_calls
+    lpod demo remove --volumes --json && check '.ok'
+    calls "podman volume rm -- demo-logs" 1
+    calls_like "^podman volume rm" 1
+fi
 
 # Installs "shop" for the on-demand tests: its main container, the database
 # it needs, a worker (as the container shop-worker) and a scheduler...
