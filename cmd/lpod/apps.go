@@ -71,7 +71,7 @@ var listingNames = []string{"containers", "images", "volumes", "networks", "jour
 // service's name, such as "lpod reload" for systemd's daemon-reload. The
 // bash script never reads them as an application, even the ones lpod
 // doesn't answer in Go yet.
-var hostCommands = []string{"container", "image", "volume", "network", "quadlet", "proxy", "install", "remove", "uninstall", "list", "print", "reload", "doctor"}
+var hostCommands = []string{"container", "image", "volume", "network", "quadlet", "proxy", "install", "remove", "uninstall", "list", "print", "reload"}
 
 // asAppCommand returns args as the hidden application command when they're
 // "APP ACTION ... --json" with an action lpod answers in Go, and APP isn't

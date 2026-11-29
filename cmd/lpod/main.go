@@ -5,10 +5,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 
+	"github.com/foxws/lpod/internal/doctor"
 	"github.com/foxws/lpod/internal/handoff"
 )
 
@@ -49,6 +51,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (code int
 	root.SetArgs(args)
 
 	if err := root.ExecuteContext(ctx); err != nil {
+		// "lpod doctor" printed its problems already...
+		if errors.Is(err, doctor.ErrProblems) {
+			return 1, true
+		}
+
 		// Nothing can be done when stderr itself fails...
 		_, _ = fmt.Fprintln(stderr, err)
 

@@ -442,6 +442,29 @@ type AppFilesRemove struct {
 	Removed  []string `json:"removed"`
 }
 
+// Doctor is what "lpod doctor --json" prints (doctor.json): the outcome
+// of each check of the host, and how many failed or warned.
+type Doctor struct {
+	Contract int    `json:"contract"`
+	Lpod     string `json:"lpod"`
+	// Failures stop services from running, and warnings don't.
+	Failures int           `json:"failures"`
+	Warnings int           `json:"warnings"`
+	Checks   []DoctorCheck `json:"checks"`
+}
+
+// DoctorCheck is the outcome of one check.
+type DoctorCheck struct {
+	// ID names the check, such as "podman" or "linger".
+	ID string `json:"id"`
+	// Status is "ok", "warn" or "fail".
+	Status  string `json:"status"`
+	Message string `json:"message"`
+	// Fix says how to fix it, on one or more lines, and is "" when the
+	// check is ok.
+	Fix string `json:"fix"`
+}
+
 // Pods is what "lpod pods --json" prints (pods.json).
 type Pods struct {
 	Contract int   `json:"contract"`
