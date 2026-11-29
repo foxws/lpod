@@ -9,11 +9,14 @@ import (
 	"time"
 
 	"github.com/foxws/lpod/internal/atomicfile"
+	"github.com/foxws/lpod/internal/names"
 )
 
 // State is what suspend keeps between its runs, for an application: what it
 // paused, and its last decision, which "suspend status" shows.
 type State struct {
+	// ID is the ID of the settings it was made for (Settings.ID).
+	ID       string    `json:"id"`
 	Paused   []string  `json:"paused"`
 	PausedAt time.Time `json:"paused_at"`
 	// Last is the last decision, and LastAt when it was made.
@@ -21,33 +24,39 @@ type State struct {
 	LastAt time.Time `json:"last_at"`
 }
 
-// StateDir is where suspend keeps its state: the user's state directory, or
-// /var/lib/lpod as root.
-func StateDir(rootful bool, getenv func(string) string) string {
+// StateDir is where suspend keeps its state: ~/.local/state/lpod/suspend
+// in home, or /var/lib/lpod/suspend as root. It's never XDG_STATE_HOME,
+// since the timer's lpod runs in the user's systemd manager and Pods' over
+// SSH, and the two may not have the same: both must find the same file.
+func StateDir(rootful bool, home string) string {
 	if rootful {
 		return "/var/lib/lpod/suspend"
 	}
 
-	// The XDG spec says to ignore a relative XDG_STATE_HOME...
-	state := getenv("XDG_STATE_HOME")
-	if !filepath.IsAbs(state) {
-		state = filepath.Join(getenv("HOME"), ".local", "state")
+	return filepath.Join(home, ".local", "state", "lpod", "suspend")
+}
+
+// StatePath is the state file of the application app in dir. app must be a
+// plain name, so the file is always right in dir.
+func StatePath(dir, app string) (string, error) {
+	if err := names.Valid(app); err != nil {
+		return "", err
 	}
 
-	return filepath.Join(state, "lpod", "suspend")
+	return filepath.Join(dir, app+".json"), nil
 }
 
-// StatePath is the state file of the application app in dir.
-func StatePath(dir, app string) string {
-	return filepath.Join(dir, app+".json")
-}
+// LoadState reads the state at path, for the settings with the ID id.
+// There's none before suspend's first run, and a state for other settings,
+// such as of an application removed without lpod and installed again, is
+// ignored: both are an empty State, so suspend never wakes what it didn't
+// pause.
+func LoadState(path, id string) (State, error) {
+	empty := State{ID: id, Paused: []string{}}
 
-// LoadState reads the state at path. There's none before suspend's first
-// run, which is an empty State.
-func LoadState(path string) (State, error) {
 	content, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return State{Paused: []string{}}, nil
+		return empty, nil
 	} else if err != nil {
 		return State{}, err
 	}
@@ -57,6 +66,10 @@ func LoadState(path string) (State, error) {
 		return State{}, err
 	}
 
+	if state.ID != id || id == "" {
+		return empty, nil
+	}
+
 	if state.Paused == nil {
 		state.Paused = []string{}
 	}
@@ -64,14 +77,15 @@ func LoadState(path string) (State, error) {
 	return state, nil
 }
 
-// Save writes the state to path, through a file that replaces it.
+// Save writes the state to path, through a file that replaces it, which
+// only its owner reads.
 func (s State) Save(path string) error {
 	content, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
 
-	return atomicfile.Write(path, string(content)+"\n")
+	return atomicfile.WriteMode(path, string(content)+"\n", 0o600)
 }
 
 // Record keeps decision, made at now, and what it changed: the containers

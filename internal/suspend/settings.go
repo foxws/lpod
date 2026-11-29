@@ -8,6 +8,8 @@
 package suspend
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -36,6 +38,21 @@ type Settings struct {
 	// Visits is the file the proxy writes a line to for each visit to the
 	// application, whose time of change is the last visit.
 	Visits string `json:"visits"`
+	// ID is what "suspend enable" names this suspend with (NewID), which
+	// the state keeps too, so a state from before, such as of an
+	// application removed without lpod and installed again, is ignored.
+	ID string `json:"id,omitempty"`
+}
+
+// NewID returns a new random 128-bit ID for a suspend's settings and
+// state, as systemd-id128 makes its IDs.
+func NewID() (string, error) {
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		return "", err
+	}
+
+	return hex.EncodeToString(id), nil
 }
 
 // IdleCommand is a command that exits 0 when the application has no work

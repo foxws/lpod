@@ -1,6 +1,7 @@
 package suspend
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,9 +66,9 @@ func TestDecide(t *testing.T) {
 }
 
 func TestStateRecordsWhatItPausedAndForgetsItOnWake(t *testing.T) {
-	path := StatePath(t.TempDir(), "shop")
+	path, _ := StatePath(t.TempDir(), "shop")
 
-	state, err := LoadState(path)
+	state, err := LoadState(path, "a1b2")
 	if err != nil || len(state.Paused) != 0 {
 		t.Fatalf("got %+v, %v before the first run", state, err)
 	}
@@ -77,8 +78,12 @@ func TestStateRecordsWhatItPausedAndForgetsItOnWake(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	loaded, err := LoadState(path)
-	if err != nil || strings.Join(loaded.Paused, " ") != "shop-horizon" || !loaded.PausedAt.Equal(now) || loaded.Last.Action != Pause {
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("wrote it as %v, %v", info.Mode(), err)
+	}
+
+	loaded, err := LoadState(path, "a1b2")
+	if err != nil || loaded.ID != "a1b2" || strings.Join(loaded.Paused, " ") != "shop-horizon" || !loaded.PausedAt.Equal(now) || loaded.Last.Action != Pause {
 		t.Errorf("got %+v, %v", loaded, err)
 	}
 
@@ -97,7 +102,7 @@ func TestStateRecordsWhatItPausedAndForgetsItOnWake(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if cleared, _ := LoadState(path); len(cleared.Paused) != 0 || cleared.Last != nil {
+	if cleared, _ := LoadState(path, "a1b2"); len(cleared.Paused) != 0 || cleared.Last != nil {
 		t.Errorf("got %+v after clearing", cleared)
 	}
 
@@ -106,21 +111,54 @@ func TestStateRecordsWhatItPausedAndForgetsItOnWake(t *testing.T) {
 	}
 }
 
-func TestStateDir(t *testing.T) {
-	getenv := func(name string) string {
-		return map[string]string{"HOME": "/home/blue", "XDG_STATE_HOME": "relative"}[name]
+func TestStateOfOtherSettingsIsIgnored(t *testing.T) {
+	path, _ := StatePath(t.TempDir(), "shop")
+
+	old := State{ID: "0ld"}.Record(Decision{Pause, []string{"shop-horizon"}, "no visit"}, now)
+	if err := old.Save(path); err != nil {
+		t.Fatal(err)
 	}
 
-	if got := StateDir(false, getenv); got != "/home/blue/.local/state/lpod/suspend" {
+	// The application was removed without lpod, installed again, and
+	// suspend enabled with new settings...
+	state, err := LoadState(path, "n3w")
+	if err != nil || state.ID != "n3w" || len(state.Paused) != 0 || state.Last != nil {
+		t.Errorf("got %+v, %v, want an empty state", state, err)
+	}
+
+	if state, _ := LoadState(path, ""); len(state.Paused) != 0 {
+		t.Errorf("got %+v without an ID", state)
+	}
+}
+
+func TestStateDir(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/elsewhere")
+
+	if got := StateDir(false, "/home/blue"); got != "/home/blue/.local/state/lpod/suspend" {
 		t.Errorf("got %s", got)
 	}
 
-	if got := StateDir(true, getenv); got != "/var/lib/lpod/suspend" {
+	if got := StateDir(true, "/home/blue"); got != "/var/lib/lpod/suspend" {
 		t.Errorf("got %s as root", got)
 	}
 
-	if got := StatePath("/s", "shop"); got != filepath.Join("/s", "shop.json") {
-		t.Errorf("got %s", got)
+	if got, err := StatePath("/s", "shop"); err != nil || got != filepath.Join("/s", "shop.json") {
+		t.Errorf("got %s, %v", got, err)
+	}
+
+	for _, app := range []string{"../shop", "a/b", "", ".hidden", "--all"} {
+		if _, err := StatePath("/s", app); err == nil {
+			t.Errorf("StatePath(%q) took it", app)
+		}
+	}
+}
+
+func TestNewID(t *testing.T) {
+	a, errA := NewID()
+	b, errB := NewID()
+
+	if errA != nil || errB != nil || len(a) != 32 || a == b {
+		t.Errorf("got %q and %q, %v, %v", a, b, errA, errB)
 	}
 }
 
