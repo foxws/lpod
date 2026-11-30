@@ -92,7 +92,7 @@ func TestRemove(t *testing.T) {
 	main := filepath.Join(quadlets, "demo-app.container")
 
 	files := map[string]string{
-		filepath.Join(dir, "demo-ondemand.socket"):                "# lpod-ondemand: {\"port\": 8000, \"schedule\": {\"container\": \"demo-schedule\", \"at\": [\"01:00\"]}}\n",
+		filepath.Join(dir, "demo-ondemand.socket"):                "# lpod-ondemand: {\"port\": 8000, \"workers\": [\"demo-horizon\", \"../x\"], \"schedule\": {\"container\": \"demo-schedule\", \"at\": [\"01:00\"]}}\n",
 		filepath.Join(dir, "demo-ondemand.service"):               "[Unit]\n",
 		filepath.Join(dir, "demo-idle.timer"):                     "[Unit]\n",
 		filepath.Join(dir, "demo-schedule.timer"):                 "[Unit]\n",
@@ -140,11 +140,49 @@ func TestRemove(t *testing.T) {
 		t.Error("the main unit's drop-in folder is still there")
 	}
 
-	if last := calls[len(calls)-1]; !strings.HasSuffix(last, "--no-block start -- demo-app.service") {
-		t.Errorf("the last call = %q, want the main unit started", last)
+	if got := strings.Join(calls[len(calls)-2:], "\n"); !strings.HasSuffix(calls[len(calls)-2], "--no-block restart -- demo-app.service") || !strings.HasSuffix(calls[len(calls)-1], "--no-block start -- demo-horizon.service") {
+		t.Errorf("the last calls = %q, want the main unit restarted, then only the valid worker started", got)
 	}
 
 	if removed, err := Remove(context.Background(), systemd.New(false, run), dir, "demo", "demo-app.service", nil); removed || err != nil {
 		t.Errorf("Remove() without on-demand = %v, %v", removed, err)
+	}
+}
+
+func TestRemoveLeavesWhatIsNotOnDemands(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	escape, _ := filepath.Rel(dir, filepath.Join(outside, "victim"))
+
+	files := map[string]string{
+		filepath.Join(dir, "demo-ondemand.socket"): "# lpod-ondemand: {\"port\": 8000, \"schedule\": {\"container\": \"" + escape + "\"}}\n",
+		filepath.Join(outside, "victim.timer"):     "[Timer]\n",
+	}
+
+	for path, content := range files {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run := func(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+
+	if _, err := Remove(context.Background(), systemd.New(false, run), dir, "demo", "demo-app.service", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(filepath.Join(outside, "victim.timer")); err != nil {
+		t.Error("a timer outside the unit directory was removed")
+	}
+
+	// A timer "lpod APP timers set" wrote, with the scheduler's name...
+	_ = os.WriteFile(filepath.Join(dir, "demo-ondemand.socket"), []byte("# lpod-ondemand: {\"port\": 8000, \"schedule\": {\"container\": \"demo-valkey\"}}\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "demo-valkey.timer"), []byte("# lpod-timer: {\"container\": \"demo-app\"}\n[Timer]\n"), 0o644)
+
+	if _, err := Remove(context.Background(), systemd.New(false, run), dir, "demo", "demo-app.service", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "demo-valkey.timer")); err != nil {
+		t.Error("the user's own timer was removed")
 	}
 }

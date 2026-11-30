@@ -122,10 +122,27 @@ func (m Machine) Enable(ctx context.Context, app Application, r io.Reader) error
 
 	// Suspend replaces on-demand (#102): an application that's on demand,
 	// such as from Pods 1.x, runs all the time again first...
-	if _, err := ondemand.Remove(ctx, m.Systemd, m.UnitDir, app.Name, app.Main, app.Quadlets); err != nil {
+	removed, err := ondemand.Remove(ctx, m.Systemd, m.UnitDir, app.Name, app.Main, app.Quadlets)
+	if err != nil {
+		return fmt.Errorf("%s couldn't be taken off on-demand: %w", app.Name, err)
+	}
+
+	// Once on-demand is gone, a retry no longer sees it, so the error says
+	// that the application runs all the time without suspend...
+	if err := m.enable(ctx, app, settings); err != nil {
+		if removed {
+			return fmt.Errorf("%s is off on-demand and runs all the time now, but suspend couldn't be turned on: %w", app.Name, err)
+		}
+
 		return err
 	}
 
+	return nil
+}
+
+// enable writes and starts the units of suspend for the application app
+// with settings, after what it paused before starts again.
+func (m Machine) enable(ctx context.Context, app Application, settings Settings) error {
 	// What suspend paused before starts again, so new settings start from
 	// what the user has...
 	if err := m.wakeAll(ctx, app); err != nil {

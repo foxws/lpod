@@ -14,6 +14,7 @@ import (
 
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/marker"
+	"github.com/foxws/lpod/internal/names"
 	"github.com/foxws/lpod/internal/systemd"
 )
 
@@ -148,21 +149,34 @@ func ProxyUnit(app string) string {
 // (#102): it stops and removes its socket, the socket's proxy service, the
 // idle check and the scheduler's timer from the unit directory dir, and the
 // lpod-ondemand.conf drop-ins next to its Quadlets (quadlets, their paths),
-// then reloads systemd and starts the main unit, which runs all the time
-// again. A socket without settings counts too, so a half-removed on-demand
-// goes as well. It says whether there was anything to remove.
+// then reloads systemd and restarts the main unit, which runs all the time
+// again, with its own ports, and starts the workers the idle check stopped.
+// A socket without settings counts too, so a half-removed on-demand goes as
+// well. It says whether there was anything to remove.
 func Remove(ctx context.Context, client systemd.Client, dir, app, main string, quadlets []string) (bool, error) {
 	if _, err := os.Stat(SocketPath(dir, app)); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 
-	// Without readable settings, there's only no scheduler timer to remove...
+	// Without readable settings, there's no scheduler timer to remove and no
+	// workers to start...
 	settings, _ := Read(dir, app)
 
 	units := []string{SocketUnit(app), ProxyUnit(app), app + "-idle.timer", app + "-idle.service"}
+	var workers []string
 
-	if settings != nil && settings.Schedule != nil && settings.Schedule.Container != "" {
-		units = append(units, settings.Schedule.Container+".timer")
+	if settings != nil {
+		// The names come from a file on disk, so one that isn't a name, such
+		// as a path, is left alone...
+		if timer := scheduleTimer(dir, settings); timer != "" {
+			units = append(units, timer)
+		}
+
+		for _, worker := range settings.Workers {
+			if names.Valid(worker) == nil {
+				workers = append(workers, worker+".service")
+			}
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -195,5 +209,32 @@ func Remove(ctx context.Context, client systemd.Client, dir, app, main string, q
 
 	_ = client.ResetFailed(ctx, main)
 
-	return true, client.Act(ctx, "start", false, main)
+	// The main unit may still run with on-demand's ports, so it restarts, and
+	// the idle check may have stopped the workers, which nothing else starts...
+	if err := client.Act(ctx, "restart", false, main); err != nil {
+		return true, err
+	}
+
+	if len(workers) == 0 {
+		return true, nil
+	}
+
+	return true, client.Act(ctx, "start", false, workers...)
+}
+
+// scheduleTimer is the scheduler's timer on-demand wrote for settings in
+// the unit directory dir, or "" without one. A timer of the same name that
+// "lpod APP timers set" wrote isn't on-demand's, and stays.
+func scheduleTimer(dir string, settings *Settings) string {
+	if settings.Schedule == nil || names.Valid(settings.Schedule.Container) != nil {
+		return ""
+	}
+
+	timer := settings.Schedule.Container + ".timer"
+
+	if line, err := marker.Read(filepath.Join(dir, timer), "# lpod-timer: "); err == nil && line != "" {
+		return ""
+	}
+
+	return timer
 }
