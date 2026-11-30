@@ -106,12 +106,12 @@ func (s Settings) Check(containers []string, main string) error {
 }
 
 // CheckRequired refuses a container in required, which the application's
-// main unit needs (Requires= or BindsTo=): systemd would stop the
-// application with it. Enable asks systemd for them once Check passed.
+// main unit needs (such as with Requires= or BindsTo=): systemd would stop
+// the application with it. Enable asks systemd for them once Check passed.
 func (s Settings) CheckRequired(required []string) error {
 	for _, container := range s.Containers {
 		if slices.Contains(required, container) {
-			return fmt.Errorf("%s is a container the application's main unit needs (Requires= or BindsTo=), so pausing it would stop the application.", container) //nolint:staticcheck // printed as it is
+			return fmt.Errorf("%s is a container the application's main unit needs (such as with Requires= or BindsTo=), so pausing it would stop the application.", container) //nolint:staticcheck // printed as it is
 		}
 	}
 

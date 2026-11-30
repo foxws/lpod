@@ -242,7 +242,7 @@ echo '{"containers": ["hello-horizon", "hello-vite"], "after": "15min",
 
 | Key | Description |
 | --- | --- |
-| `containers` | The container Quadlets that pause, without `.container`: 1 to 20 of the application's own, never its main one, nor one its main unit needs (`Requires=` or `BindsTo=`, directly or through another of its containers), since systemd would stop the application with it |
+| `containers` | The container Quadlets that pause, without `.container`: 1 to 20 of the application's own, never its main one, nor one its main unit needs (`Requires=`, `Requisite=`, `BindsTo=`, `PartOf=` or `StopPropagatedFrom=`, directly or through another of its containers), since systemd would stop the application with it. Before it pauses anything, suspend checks this again, and keeps them all running when one is needed now |
 | `after` | How long it's quiet before they pause: a time span such as `15min` or `1h 30min`, from `1min` to `30d`. Quiet starts at the last visit, or when the main unit started, whichever is later |
 | `idle_command` | Optional: a `command` that runs with `sh -c` in one of the application's running `container`s, and exits with 0 when there's no work left. Anything else keeps the containers running, and the first line it prints is the reason `status` gives. A container that doesn't run has no work |
 | `visits` | The absolute path of a file the proxy writes a line to on each visit, such as an access log. Its modification time is the last visit |
