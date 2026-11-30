@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,8 +25,10 @@ type fakeHost struct {
 	idleCode     int
 	idleOut      string
 	needs        map[string]map[string]string
-	calls        []string
-	now          time.Time
+	// stops are the units systemd stops with a unit, when it stops.
+	stops map[string][]string
+	calls []string
+	now   time.Time
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -53,6 +56,19 @@ func (h *fakeHost) machine() Machine {
 
 		if name == "podman" && args[0] == "ps" {
 			return []byte(`[{"Names":["demo-horizon"],"State":"running","Labels":{"PODMAN_SYSTEMD_UNIT":"demo-horizon.service"}}]`), nil
+		}
+
+		// systemctl start and stop change what's active, with the units
+		// that stop along...
+		if dashes := slices.Index(args, "--"); name == "systemctl" && dashes > 0 && (args[dashes-1] == "start" || args[dashes-1] == "stop") {
+			for _, unit := range args[dashes+1:] {
+				h.active[unit] = args[dashes-1] == "start"
+				if args[dashes-1] == "stop" {
+					for _, other := range h.stops[unit] {
+						h.active[other] = false
+					}
+				}
+			}
 		}
 
 		if name != "systemctl" || args[1] != "show" {
@@ -249,6 +265,7 @@ func TestTickPausesWhatRunsOnceItsQuiet(t *testing.T) {
 		"systemctl --user show --property=Id,Requires,Requisite,BindsTo,PartOf,StopPropagatedFrom --timestamp=unix -- demo-app.service",
 		"systemctl --user stop -- demo-horizon.service",
 		"systemctl --user --no-block start -- demo-suspend.path",
+		"systemctl --user show --property=Id,ActiveState --timestamp=unix -- demo-app.service",
 	)
 
 	state := h.saved(t)
@@ -291,6 +308,54 @@ func TestTickKeepsWhatTheMainUnitNeedsNow(t *testing.T) {
 
 	if state := h.saved(t); len(state.Paused) != 0 {
 		t.Errorf("state %+v", state)
+	}
+}
+
+// A pause that stops the main unit, through a dependency the check
+// doesn't see, starts it all again, and the settings never pause again.
+func TestTickStartsTheApplicationAgainWhenThePauseStoppedIt(t *testing.T) {
+	h := newFakeHost(t)
+	h.enable(t, horizonAndVite)
+	h.stops = map[string][]string{"demo-vite.service": {"demo-app.service"}}
+
+	decision, err := h.machine().Tick(context.Background(), demo, false)
+	if err != nil || decision.Action != Keep || len(decision.Containers) != 0 || !strings.HasPrefix(decision.Reason, "pausing demo-horizon, demo-vite stopped the application") {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	h.called(t,
+		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-horizon.service demo-vite.service",
+		"systemctl --user show --property=Id,Requires,Requisite,BindsTo,PartOf,StopPropagatedFrom --timestamp=unix -- demo-app.service",
+		"systemctl --user stop -- demo-horizon.service demo-vite.service",
+		"systemctl --user --no-block start -- demo-suspend.path",
+		"systemctl --user show --property=Id,ActiveState --timestamp=unix -- demo-app.service",
+		"systemctl --user --no-block stop -- demo-suspend.path",
+		"systemctl --user start -- demo-horizon.service demo-vite.service",
+		"systemctl --user start -- demo-app.service",
+	)
+
+	for _, unit := range []string{"demo-app.service", "demo-horizon.service", "demo-vite.service"} {
+		if !h.active[unit] {
+			t.Errorf("%s isn't active", unit)
+		}
+	}
+
+	if state := h.saved(t); len(state.Paused) != 0 || state.Stuck != decision.Reason {
+		t.Errorf("state %+v", state)
+	}
+
+	// Quiet again, it keeps them running, and says why...
+	h.now = h.now.Add(time.Hour)
+
+	decision, err = h.machine().Tick(context.Background(), demo, false)
+	if err != nil || decision.Action != Keep || !strings.HasPrefix(decision.Reason, "pausing demo-horizon, demo-vite stopped") {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	for _, call := range h.calls {
+		if strings.Contains(call, " stop ") {
+			t.Errorf("stopped: %s", call)
+		}
 	}
 }
 

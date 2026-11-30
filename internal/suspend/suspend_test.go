@@ -232,3 +232,11 @@ func TestCheckRequired(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestDecideKeepsWhatGotStuck(t *testing.T) {
+	h := Host{MainActive: true, Running: []string{"shop-horizon"}, After: time.Minute, Now: time.Unix(1795010000, 0), Stuck: "pausing shop-horizon stopped the application"}
+
+	if decision := Decide(h); decision.Action != Keep || decision.Reason != h.Stuck {
+		t.Errorf("decision %+v", decision)
+	}
+}

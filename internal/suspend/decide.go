@@ -49,6 +49,8 @@ type Host struct {
 	Paused           []string
 	PausedAt         time.Time
 	PausedInvocation string
+	// Stuck says why these settings never pause again (State.Stuck).
+	Stuck string
 }
 
 // Decision is what to do, to which containers, and why.
@@ -66,6 +68,7 @@ type Decision struct {
 // lerd's idle.Decide (internal/idle/decision.go), without its code. The
 // first rule that applies decides:
 //
+//   - pausing these containers stopped the main unit before: keep;
 //   - the main unit isn't active: keep, as the user stopped the
 //     application, or it hasn't started;
 //   - something is paused, with a visit since, or the main unit restarted
@@ -78,6 +81,10 @@ type Decision struct {
 //   - the idle command says there's work: keep;
 //   - otherwise: pause the containers that run.
 func Decide(h Host) Decision {
+	if h.Stuck != "" {
+		return Decision{Action: Keep, Containers: []string{}, Reason: h.Stuck}
+	}
+
 	if !h.MainActive {
 		return Decision{Action: Keep, Containers: []string{}, Reason: "the application isn't running"}
 	}
