@@ -23,6 +23,9 @@ type Version struct {
 	Scope    string `json:"scope"`
 	User     string `json:"user"`
 	Hostname string `json:"hostname"`
+	// Home is the user's home directory, where paths such as suspend's
+	// visits file and the proxy's mounts are, or "" when it can't be read.
+	Home string `json:"home"`
 }
 
 // Host is what "lpod host --json" prints (host.json): how busy the host is,

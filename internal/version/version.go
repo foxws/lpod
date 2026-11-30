@@ -24,6 +24,8 @@ type Host struct {
 	// Username and Hostname name the user and the host.
 	Username func() (string, error)
 	Hostname func() (string, error)
+	// Home reads the user's home directory.
+	Home func() (string, error)
 }
 
 // System returns the Host of the machine lpod runs on.
@@ -41,6 +43,7 @@ func System() Host {
 			return current.Username, nil
 		},
 		Hostname: os.Hostname,
+		Home:     os.UserHomeDir,
 	}
 }
 
@@ -89,6 +92,10 @@ func Collect(ctx context.Context, lpod string, host Host) contract.Version {
 
 	if name, err := host.Hostname(); err == nil {
 		payload.Hostname = name
+	}
+
+	if home, err := host.Home(); err == nil {
+		payload.Home = home
 	}
 
 	return payload

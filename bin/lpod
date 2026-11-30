@@ -1058,7 +1058,8 @@ function cmd_version_json {
         --arg scope "$(quadlet_scope)" \
         --arg user "$(id -un)" \
         --arg hostname "$(hostname)" \
-        '{contract: $contract, lpod: $lpod, podman: $podman, systemd: $systemd, scope: $scope, user: $user, hostname: $hostname}'
+        --arg home "${HOME:-}" \
+        '{contract: $contract, lpod: $lpod, podman: $podman, systemd: $systemd, scope: $scope, user: $user, hostname: $hostname, home: $home}'
 }
 
 # "lpod apps [--json]": the installed applications, with their state...

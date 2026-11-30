@@ -30,6 +30,7 @@ func fakeHost(calls *[]string) Host {
 		Geteuid:  func() int { return 1000 },
 		Username: func() (string, error) { return "blue", nil },
 		Hostname: func() (string, error) { return "podman-01", nil },
+		Home:     func() (string, error) { return "/home/blue", nil },
 	}
 }
 
@@ -45,6 +46,7 @@ func TestCollectReadsTheVersionsOfTheHost(t *testing.T) {
 		Scope:    "rootless",
 		User:     "blue",
 		Hostname: "podman-01",
+		Home:     "/home/blue",
 	}
 
 	if got != want {
@@ -92,11 +94,12 @@ func TestCollectLeavesOutWhatItCantRead(t *testing.T) {
 		Geteuid:  func() int { return 1000 },
 		Username: func() (string, error) { return "", failure },
 		Hostname: func() (string, error) { return "", failure },
+		Home:     func() (string, error) { return "", failure },
 	}
 
 	got := Collect(context.Background(), "dev", host)
 
-	if got.Podman != "" || got.Systemd != "" || got.User != "" || got.Hostname != "" {
+	if got.Podman != "" || got.Systemd != "" || got.User != "" || got.Hostname != "" || got.Home != "" {
 		t.Errorf("got %+v, want empty versions and names", got)
 	}
 
