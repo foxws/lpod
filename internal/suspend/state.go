@@ -22,6 +22,9 @@ type State struct {
 	// PausedInvocation is the main unit's InvocationID when it paused, so
 	// a restart since, such as for a redeploy, wakes them.
 	PausedInvocation string `json:"paused_invocation"`
+	// Stuck says why these settings never pause again, once pausing their
+	// containers stopped the main unit: suspend started it again.
+	Stuck string `json:"stuck,omitempty"`
 	// Last is the last decision, and LastAt when it was made.
 	Last   *Decision `json:"last"`
 	LastAt time.Time `json:"last_at"`

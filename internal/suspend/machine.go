@@ -315,7 +315,60 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 		return decision, err
 	}
 
-	return decision, state.Record(decision, host.Now, host.MainInvocation).Save(path)
+	if decision.Action != Pause {
+		return decision, state.Record(decision, host.Now, host.MainInvocation).Save(path)
+	}
+
+	// Pausing them can stop the main unit with them, through a dependency
+	// the check before doesn't see. Then they start again right away, and
+	// these settings never pause again, so the application isn't down
+	// until a visit, nor every time it's quiet...
+	stopped, err := m.stoppedTheMainUnit(ctx, app)
+	if err != nil || !stopped {
+		if err == nil {
+			err = state.Record(decision, host.Now, host.MainInvocation).Save(path)
+		}
+
+		return decision, err
+	}
+
+	paused := decision.Containers
+	decision = Decision{
+		Action:     Keep,
+		Containers: []string{},
+		Reason:     "pausing " + strings.Join(paused, ", ") + " stopped the application, so it started again, and suspend needs enabling again without the one it needs",
+		At:         host.Now,
+	}
+
+	state = state.Record(decision, host.Now, host.MainInvocation)
+	state.Stuck = decision.Reason
+
+	if err := state.Save(path); err != nil {
+		return decision, err
+	}
+
+	return decision, m.restart(ctx, app, paused)
+}
+
+// stoppedTheMainUnit says whether the application app's main unit is down
+// after a pause: inactive, failed, or on its way there.
+func (m Machine) stoppedTheMainUnit(ctx context.Context, app Application) (bool, error) {
+	shown, err := m.Systemd.Show(ctx, []string{app.Main}, "ActiveState")
+	if err != nil {
+		return false, err
+	}
+
+	return !systemd.Active(shown, app.Main), nil
+}
+
+// restart starts the containers paused and the application app's main unit
+// again, after the pause stopped it.
+func (m Machine) restart(ctx context.Context, app Application, paused []string) error {
+	if err := m.act(ctx, app, Decision{Action: Wake, Containers: paused}); err != nil {
+		return err
+	}
+
+	return m.Systemd.Act(ctx, "start", true, app.Main)
 }
 
 // lock waits until no other tick or wake of the application whose state is
@@ -372,6 +425,7 @@ func (m Machine) host(ctx context.Context, app Application, settings Settings, s
 		Paused:           state.Paused,
 		PausedAt:         state.PausedAt,
 		PausedInvocation: state.PausedInvocation,
+		Stuck:            state.Stuck,
 	}
 
 	for _, base := range settings.Containers {
