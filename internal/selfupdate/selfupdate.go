@@ -1,5 +1,5 @@
-// Package selfupdate implements "lpod self-update [VERSION|BRANCH]
-// [--json]": it downloads the installer of a release or a branch and runs
+// Package selfupdate implements "lpod self-update [VERSION] [--json]": it
+// downloads the installer of a release and runs
 // it for the directory lpod is in, so lpod upgrades in place. The installer
 // checks every download of a release against the release's SHA256SUMS.
 package selfupdate
@@ -20,11 +20,8 @@ import (
 	"github.com/foxws/lpod/internal/runner"
 )
 
-// Where the releases and branches of lpod are.
-const (
-	Repository = "https://github.com/foxws/lpod"
-	Raw        = "https://raw.githubusercontent.com/foxws/lpod"
-)
+// Repository is where lpod's releases are.
+const Repository = "https://github.com/foxws/lpod"
 
 // downloadTimeout is how long the installer's download may take.
 const downloadTimeout = 2 * time.Minute
@@ -32,28 +29,23 @@ const downloadTimeout = 2 * time.Minute
 // MaxInstaller is the size of the installer, at most.
 const MaxInstaller = 1 << 20
 
-var (
-	// releasePattern is a release, such as "v4.3.0" or "4.3.0-rc.1".
-	releasePattern = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$`)
-	// branchPattern is a branch of the repository, such as "main".
-	branchPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
-)
+// releasePattern is a release, such as "v4.3.0" or "4.3.0-rc.1".
+var releasePattern = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$`)
 
 // Target is what to upgrade to.
 type Target struct {
-	// Name is "latest", a release or a branch, as it was given.
+	// Name is "latest" or a release, as it was given.
 	Name string
-	// Branch is the branch, or "" for a release.
-	Branch string
 	// Installer is where its install.sh is.
 	Installer string
 }
 
-// Parse reads what to upgrade to: "" or "latest" for the latest release, a
-// release, or a branch, which isn't verified, for trying what isn't
-// released yet. repository and raw are where releases and branches are
-// (Repository and Raw).
-func Parse(name, repository, raw string) (Target, error) {
+// Parse reads what to upgrade to: "" or "latest" for the latest release, or
+// a release, such as a pre-release for trying what isn't released yet.
+// Branches aren't installed: CI builds binaries for releases only, and the
+// installer checks each against the release's SHA256SUMS. repository is
+// where the releases are (Repository).
+func Parse(name, repository string) (Target, error) {
 	if name == "" {
 		name = "latest"
 	}
@@ -63,11 +55,9 @@ func Parse(name, repository, raw string) (Target, error) {
 		return Target{Name: name, Installer: repository + "/releases/latest/download/install.sh"}, nil
 	case releasePattern.MatchString(name):
 		return Target{Name: name, Installer: repository + "/releases/download/v" + strings.TrimPrefix(name, "v") + "/install.sh"}, nil
-	case branchPattern.MatchString(name) && !strings.Contains(name, ".."):
-		return Target{Name: name, Branch: name, Installer: raw + "/" + name + "/install.sh"}, nil
 	}
 
-	return Target{}, fmt.Errorf("%s is neither a release (such as v4.0.0) nor a branch.", name) //nolint:staticcheck // printed as it is
+	return Target{}, fmt.Errorf("%s isn't a release, such as v4.3.0 or a pre-release such as v4.4.0-rc.1. lpod installs releases only.", name) //nolint:staticcheck // printed as it is
 }
 
 // Updater upgrades lpod in place.
@@ -104,7 +94,7 @@ func (u Updater) Update(ctx context.Context, target Target, asJSON bool, stdin i
 		return err
 	}
 
-	install := []string{"LPOD_INSTALL_DIR=" + u.Dir, "LPOD_VERSION=" + target.Name, "LPOD_BRANCH=" + target.Branch, "bash", staging.Name()}
+	install := []string{"LPOD_INSTALL_DIR=" + u.Dir, "LPOD_VERSION=" + target.Name, "bash", staging.Name()}
 
 	// With --json, stdout is only the new lpod's version...
 	installerIn, installerOut := stdin, stdout
@@ -135,7 +125,7 @@ func (u Updater) Update(ctx context.Context, target Target, asJSON bool, stdin i
 }
 
 // download writes target's installer to path, with curl or else wget,
-// and fails when there's no such release or branch, before anything runs.
+// and fails when there's no such release, before anything runs.
 func (u Updater) download(ctx context.Context, target Target, path string) error {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()
@@ -152,10 +142,6 @@ func (u Updater) download(ctx context.Context, target Target, path string) error
 	}
 
 	if info, statErr := os.Stat(path); err != nil || statErr != nil || info.Size() == 0 {
-		if target.Branch != "" {
-			return fmt.Errorf("Could not download lpod from the branch %s: there's no such branch.", target.Branch) //nolint:staticcheck // printed as it is
-		}
-
 		return fmt.Errorf("Could not download lpod %s: there's no such release.", target.Name) //nolint:staticcheck // printed as it is
 	}
 
