@@ -15,15 +15,14 @@ import (
 )
 
 // fakeHost is a user's unit and state directories, with the units systemd
-// says are active, and the containers Podman runs. Every systemctl and
-// podman call is recorded.
+// says are active, the units each unit Requires=, and the containers Podman
+// runs. Every systemctl and podman call is recorded.
 type fakeHost struct {
 	units, state string
 	active       map[string]bool
 	invocation   string
 	idleCode     int
 	idleOut      string
-	// requires are the units each unit Requires=, as systemctl show prints them.
 	requires     map[string]string
 	calls        []string
 	now          time.Time
