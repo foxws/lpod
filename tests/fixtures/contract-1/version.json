@@ -6,5 +6,6 @@
     "scope": "rootless",
     "user": "blue",
     "hostname": "podman-01",
-    "home": "/home/blue"
+    "home": "/home/blue",
+    "unprivileged_port_start": 1024
 }

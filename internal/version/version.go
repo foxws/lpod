@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +27,8 @@ type Host struct {
 	Hostname func() (string, error)
 	// Home reads the user's home directory.
 	Home func() (string, error)
+	// ReadFile reads a file, such as one in /proc/sys.
+	ReadFile func(string) ([]byte, error)
 }
 
 // System returns the Host of the machine lpod runs on.
@@ -44,6 +47,7 @@ func System() Host {
 		},
 		Hostname: os.Hostname,
 		Home:     os.UserHomeDir,
+		ReadFile: os.ReadFile,
 	}
 }
 
@@ -98,7 +102,29 @@ func Collect(ctx context.Context, lpod string, host Host) contract.Version {
 		payload.Home = home
 	}
 
+	// Only rootless containers are held to the lowest port they may
+	// publish, such as a proxy's 80 and 443...
+	if payload.Scope == "rootless" {
+		payload.UnprivilegedPortStart = portStart(host)
+	}
+
 	return payload
+}
+
+// portStart reads net.ipv4.ip_unprivileged_port_start, or nil when it
+// can't be read.
+func portStart(host Host) *int {
+	content, err := host.ReadFile("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+	if err != nil {
+		return nil
+	}
+
+	port, err := strconv.Atoi(strings.TrimSpace(string(content)))
+	if err != nil {
+		return nil
+	}
+
+	return &port
 }
 
 // systemdVersion returns the version from the first line of
