@@ -278,11 +278,12 @@ func TestEnableRefusesWhatTheMainUnitIsPartOf(t *testing.T) {
 	h := newFakeHost(t)
 	h.needs = map[string]map[string]string{"demo-app.service": {"PartOf": "demo-horizon.service"}, "demo-horizon.service": {"StopPropagatedFrom": "demo-vite.service"}}
 
-	for _, container := range []string{"demo-horizon", "demo-vite"} {
+	// Paused alone, demo-vite stops demo-horizon, which keeps running...
+	for container, needer := range map[string]string{"demo-horizon": "the application's main unit", "demo-vite": "demo-horizon"} {
 		settings := strings.ReplaceAll(`{"containers": ["CONTAINER"], "after": "15min", "visits": "VISITS"}`, "VISITS", h.visits())
 
 		err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(settings, "CONTAINER", container)))
-		if err == nil || !strings.HasPrefix(err.Error(), container+" is a container the application's main unit needs") {
+		if err == nil || !strings.HasPrefix(err.Error(), container+" is a container "+needer+" needs") {
 			t.Errorf("%s: got %v", container, err)
 		}
 	}
@@ -411,7 +412,7 @@ func TestTickAsksTheIdleCommand(t *testing.T) {
 	}
 
 	h.called(t,
-		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-horizon.service",
+		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-vite.service demo-horizon.service",
 		"podman ps --all --format json",
 		"podman exec -- demo-horizon sh -c php artisan podman:idle",
 	)
@@ -559,8 +560,8 @@ func TestTickStartsWhatThePauseStoppedInAPod(t *testing.T) {
 		"systemctl --user start -- photos-server.service",
 	)
 
-	for unit, active := range h.active {
-		if !active {
+	for _, unit := range []string{"photos-pod.service", "photos-server.service", "photos-db.service", "photos-ml.service"} {
+		if !h.active[unit] {
 			t.Errorf("%s isn't active", unit)
 		}
 	}
