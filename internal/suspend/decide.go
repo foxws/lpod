@@ -34,6 +34,9 @@ type Host struct {
 	MainInvocation string
 	// Running are the containers of the settings that run now.
 	Running []string
+	// Up are the units of the application that keep running, its main one
+	// first, and run now: a pause mustn't stop any of them.
+	Up []string
 	// LastVisit is when the visits file last changed, or the zero time.
 	LastVisit time.Time
 	// After is how long without a visit counts as quiet.

@@ -219,12 +219,19 @@ func TestEnableRefusesWhatTheMainUnitNeeds(t *testing.T) {
 		"demo-horizon.service": {"BindsTo": "demo-vite.service"},
 	}
 
-	for _, container := range []string{"demo-horizon", "demo-vite"} {
-		settings := strings.ReplaceAll(`{"containers": ["CONTAINER"], "after": "15min", "visits": "VISITS"}`, "VISITS", h.visits())
+	// What needs a container is the unit that keeps running it was reached
+	// from: demo-vite paused alone stops demo-horizon, and paused with it,
+	// the main unit through demo-horizon...
+	for containers, want := range map[string]string{
+		`"demo-horizon"`:              "demo-horizon is a container the application's main unit needs",
+		`"demo-vite"`:                 "demo-vite is a container demo-horizon needs",
+		`"demo-vite", "demo-horizon"`: "demo-vite is a container the application's main unit needs",
+	} {
+		settings := strings.ReplaceAll(`{"containers": [CONTAINERS], "after": "15min", "visits": "VISITS"}`, "VISITS", h.visits())
 
-		err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(settings, "CONTAINER", container)))
-		if err == nil || !strings.HasPrefix(err.Error(), container+" is a container the application's main unit needs") {
-			t.Errorf("%s: got %v", container, err)
+		err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(settings, "CONTAINERS", containers)))
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: got %v", containers, err)
 		}
 	}
 
@@ -278,11 +285,12 @@ func TestEnableRefusesWhatTheMainUnitIsPartOf(t *testing.T) {
 	h := newFakeHost(t)
 	h.needs = map[string]map[string]string{"demo-app.service": {"PartOf": "demo-horizon.service"}, "demo-horizon.service": {"StopPropagatedFrom": "demo-vite.service"}}
 
-	for _, container := range []string{"demo-horizon", "demo-vite"} {
+	// Paused alone, demo-vite stops demo-horizon, which keeps running...
+	for container, needer := range map[string]string{"demo-horizon": "the application's main unit", "demo-vite": "demo-horizon"} {
 		settings := strings.ReplaceAll(`{"containers": ["CONTAINER"], "after": "15min", "visits": "VISITS"}`, "VISITS", h.visits())
 
 		err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(settings, "CONTAINER", container)))
-		if err == nil || !strings.HasPrefix(err.Error(), container+" is a container the application's main unit needs") {
+		if err == nil || !strings.HasPrefix(err.Error(), container+" is a container "+needer+" needs") {
 			t.Errorf("%s: got %v", container, err)
 		}
 	}
@@ -296,7 +304,7 @@ func TestTickKeepsWhatTheMainUnitNeedsNow(t *testing.T) {
 	h.needs = map[string]map[string]string{"demo-app.service": {"Requisite": "demo-vite.service"}}
 
 	decision, err := h.machine().Tick(context.Background(), demo, false)
-	if err != nil || decision.Action != Keep || len(decision.Containers) != 0 || !strings.HasPrefix(decision.Reason, "demo-vite can't pause") {
+	if err != nil || decision.Action != Keep || len(decision.Containers) != 0 || !strings.HasPrefix(decision.Reason, "demo-vite (which the application's main unit needs) can't pause") {
 		t.Fatalf("decision %+v, %v", decision, err)
 	}
 
@@ -411,7 +419,7 @@ func TestTickAsksTheIdleCommand(t *testing.T) {
 	}
 
 	h.called(t,
-		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-horizon.service",
+		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-vite.service demo-horizon.service",
 		"podman ps --all --format json",
 		"podman exec -- demo-horizon sh -c php artisan podman:idle",
 	)
@@ -499,5 +507,69 @@ func TestStatusSaysWhatItPausedAndWhy(t *testing.T) {
 
 	if strings.Join(status.Paused, ",") != "demo-horizon,demo-vite" || !status.PausedAt.Equal(h.now) || status.Last == nil || status.Last.Action != "pause" || !status.Last.At.Equal(h.now) {
 		t.Errorf("status %+v, last %+v", status, status.Last)
+	}
+}
+
+// photos is an application in a pod, as Immich is: the pod's service is its
+// main unit, which needs none of its containers, but its server needs its
+// database.
+var photos = Application{
+	Name:       "photos",
+	Main:       "photos-pod.service",
+	Containers: map[string]string{"photos-server": "photos-server.service", "photos-db": "photos-db.service", "photos-ml": "photos-ml.service"},
+}
+
+func (h *fakeHost) enablePhotos(container string) error {
+	settings := strings.ReplaceAll(`{"containers": ["CONTAINER"], "after": "15min", "visits": "VISITS"}`, "VISITS", h.visits())
+
+	return h.machine().Enable(context.Background(), photos, strings.NewReader(strings.ReplaceAll(settings, "CONTAINER", container)))
+}
+
+func TestEnableRefusesWhatAPodsServerNeeds(t *testing.T) {
+	h := newFakeHost(t)
+	h.needs = map[string]map[string]string{"photos-server.service": {"Requires": "photos-db.service"}}
+
+	if err := h.enablePhotos("photos-db"); err == nil || !strings.HasPrefix(err.Error(), "photos-db is a container photos-server needs") {
+		t.Errorf("got %v", err)
+	}
+
+	if err := h.enablePhotos("photos-ml"); err != nil {
+		t.Errorf("photos-ml: %v", err)
+	}
+}
+
+// A pause that stops a container that keeps running, such as a pod's
+// server, which the pod's service doesn't show, starts it all again.
+func TestTickStartsWhatThePauseStoppedInAPod(t *testing.T) {
+	h := newFakeHost(t)
+	h.active = map[string]bool{"photos-pod.service": true, "photos-server.service": true, "photos-db.service": true, "photos-ml.service": true}
+	h.stops = map[string][]string{"photos-ml.service": {"photos-server.service"}}
+
+	if err := h.enablePhotos("photos-ml"); err != nil {
+		t.Fatal(err)
+	}
+
+	h.calls = nil
+
+	decision, err := h.machine().Tick(context.Background(), photos, false)
+	if err != nil || decision.Action != Keep || !strings.HasPrefix(decision.Reason, "pausing photos-ml stopped photos-server") {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	h.called(t,
+		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- photos-pod.service photos-db.service photos-server.service photos-ml.service",
+		"systemctl --user show --property=Id,Requires,Requisite,BindsTo,PartOf,StopPropagatedFrom --timestamp=unix -- photos-pod.service photos-db.service photos-server.service",
+		"systemctl --user stop -- photos-ml.service",
+		"systemctl --user --no-block start -- photos-suspend.path",
+		"systemctl --user show --property=Id,ActiveState --timestamp=unix -- photos-pod.service photos-db.service photos-server.service",
+		"systemctl --user --no-block stop -- photos-suspend.path",
+		"systemctl --user start -- photos-ml.service",
+		"systemctl --user start -- photos-server.service",
+	)
+
+	for _, unit := range []string{"photos-pod.service", "photos-server.service", "photos-db.service", "photos-ml.service"} {
+		if !h.active[unit] {
+			t.Errorf("%s isn't active", unit)
+		}
 	}
 }
