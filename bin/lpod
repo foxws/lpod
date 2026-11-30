@@ -175,7 +175,7 @@ function display_help {
     echo "  ${GREEN}lpod doctor [--json]${NC}            Check the host for what the services need, and how to fix what's missing"
     echo
     echo "${YELLOW}Updating:${NC}"
-    echo "  ${GREEN}lpod self-update [VERSION]${NC}      Upgrade lpod in place (latest, a release such as v2.2.0, or a branch such as main) [--json], also as self-upgrade or upgrade"
+    echo "  ${GREEN}lpod self-update [VERSION]${NC}      Upgrade lpod in place (latest, a release such as v4.3.0, or a pre-release such as v4.4.0-rc.1) [--json], also as self-upgrade or upgrade"
     echo "  ${GREEN}lpod --version${NC}                  Show the installed version"
 
     exit 1
@@ -293,12 +293,11 @@ function unit_is_active {
 }
 
 # Re-runs the installer for this copy of lpod, so it upgrades in place
-# ("lpod self-update [VERSION|BRANCH] [--json]"). VERSION is a release
-# (latest by default), whose downloads the installer verifies against its
-# SHA256SUMS; anything else is a branch of the repository, such as main, to
-# test what isn't released yet. The installer is downloaded before it runs,
-# so a release or branch that doesn't exist fails instead of running an
-# empty script. With --json, the installer's output goes to stderr, and the
+# ("lpod self-update [VERSION] [--json]"). VERSION is a release (latest by
+# default), such as a pre-release to try what isn't released yet, whose
+# downloads the installer verifies against its SHA256SUMS. The installer is
+# downloaded before it runs, so a release that doesn't exist fails instead
+# of running an empty script. With --json, the installer's output goes to stderr, and the
 # new lpod prints its "version --json"...
 function cmd_self_update {
     local TARGET="" JSON=false ARG
@@ -313,18 +312,15 @@ function cmd_self_update {
 
     TARGET="${TARGET:-latest}"
 
-    local INSTALLER BRANCH=""
+    local INSTALLER
     local REPOSITORY="https://github.com/foxws/lpod"
 
     if [ "$TARGET" == "latest" ]; then
         INSTALLER="${REPOSITORY}/releases/latest/download/install.sh"
     elif [[ "$TARGET" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
         INSTALLER="${REPOSITORY}/releases/download/v${TARGET#v}/install.sh"
-    elif [[ "$TARGET" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] && [[ "$TARGET" != *..* ]]; then
-        BRANCH="$TARGET"
-        INSTALLER="https://raw.githubusercontent.com/foxws/lpod/${BRANCH}/install.sh"
     else
-        echo "${TARGET} is neither a release (such as v4.0.0) nor a branch." >&2
+        echo "${TARGET} isn't a release, such as v4.3.0 or a pre-release such as v4.4.0-rc.1. lpod installs releases only." >&2
 
         return 1
     fi
@@ -348,16 +344,12 @@ function cmd_self_update {
 
     # shellcheck disable=SC2181
     if [ $? -ne 0 ] || [ ! -s "$STAGING" ]; then
-        if [ -n "$BRANCH" ]; then
-            echo "Could not download lpod from the branch ${BRANCH}: there's no such branch." >&2
-        else
-            echo "Could not download lpod ${TARGET}: there's no such release." >&2
-        fi
+        echo "Could not download lpod ${TARGET}: there's no such release." >&2
 
         return 1
     fi
 
-    local INSTALL=(env LPOD_INSTALL_DIR="$INSTALL_DIR" LPOD_VERSION="$TARGET" LPOD_BRANCH="$BRANCH" bash "$STAGING")
+    local INSTALL=(env LPOD_INSTALL_DIR="$INSTALL_DIR" LPOD_VERSION="$TARGET" bash "$STAGING")
 
     if [ "$JSON" == true ]; then
         "${INSTALL[@]}" >&2 < /dev/null || return 1

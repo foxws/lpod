@@ -1907,10 +1907,10 @@ calls_like "^systemctl --user (--no-block )?start (-- )?demo-app.service$" 1
 test_case "self-update, self-upgrade and upgrade refuse a version or option before downloading anything"
 
 for COMMAND in self-update self-upgrade upgrade; do
-    for TARGET in ../etc a..b "with space"; do
+    for TARGET in main ../etc a..b "with space"; do
         lpod_status "$COMMAND" "$TARGET" --json
         exited_with 1
-        said "${TARGET} is neither a release (such as v4.0.0) nor a branch."
+        said "${TARGET} isn't a release, such as v4.3.0 or a pre-release such as v4.4.0-rc.1. lpod installs releases only."
     done
 
     lpod_status "$COMMAND" --force --json

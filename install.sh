@@ -9,15 +9,14 @@
 #
 #   curl -fsSL https://github.com/foxws/lpod/releases/latest/download/install.sh | bash -s -- --uninstall
 #
-# LPOD_VERSION pins a release (e.g. v2.2.0), LPOD_BRANCH installs a branch
-# instead (e.g. main, unverified, reporting its version as dev-BRANCH), and
-# LPOD_INSTALL_DIR changes where lpod goes (default ~/.local/bin, or
-# /usr/local/bin as root).
+# LPOD_VERSION pins a release (e.g. v4.3.0), or a pre-release to try what
+# isn't released yet (e.g. v4.4.0-rc.4), and LPOD_INSTALL_DIR changes where
+# lpod goes (default ~/.local/bin, or /usr/local/bin as root).
 #
-# On amd64 and arm64, a release installs the Go binary as lpod and the bash
-# script next to it as lpod.sh, which the binary hands the commands it
-# doesn't implement yet to. Elsewhere, for a branch, and for a release
-# without binaries, the bash script is lpod itself...
+# lpod runs on amd64 and arm64. A release installs the Go binary as lpod and
+# the bash script next to it as lpod.sh, which the binary hands the commands
+# it doesn't implement yet to. A release before v4.3.0 has no binaries, so
+# the bash script is lpod itself...
 #
 # Everything runs from "main" on the last line, so a download cut off
 # halfway through "curl | bash" never runs a partial script...
@@ -26,11 +25,6 @@ set -euo pipefail
 
 REPOSITORY="https://github.com/foxws/lpod"
 VERSION="${LPOD_VERSION:-latest}"
-BRANCH="${LPOD_BRANCH:-}"
-
-if [ -n "$BRANCH" ]; then
-    VERSION="$BRANCH"
-fi
 FILES=(lpod)
 
 if [ "$(id -u)" -eq 0 ]; then
@@ -66,8 +60,8 @@ function has_systemd_session {
     "${SYSTEMCTL_CMD[@]}" show-environment >/dev/null 2>&1
 }
 
-# The name of the release's binary for this machine, or nothing when there's
-# none for it...
+# The name of the release's binary for this machine, or nothing on an
+# architecture lpod doesn't run on...
 function binary_name {
     case "$(uname -m)" in
         x86_64|amd64) echo "lpod-linux-amd64" ;;
@@ -78,9 +72,7 @@ function binary_name {
 function download_url {
     local NAME="$1"
 
-    if [ -n "$BRANCH" ]; then
-        echo "https://raw.githubusercontent.com/foxws/lpod/${BRANCH}/bin/${NAME}"
-    elif [ "$VERSION" == "latest" ]; then
+    if [ "$VERSION" == "latest" ]; then
         echo "${REPOSITORY}/releases/latest/download/${NAME}"
     else
         echo "${REPOSITORY}/releases/download/v${VERSION#v}/${NAME}"
@@ -109,12 +101,6 @@ function verify {
     local FILE="$2"
     local SUMS="$3"
     local EXPECTED ACTUAL
-
-    if [ -n "$BRANCH" ]; then
-        warn "A branch has no SHA256SUMS, so ${NAME} from ${BRANCH} isn't verified."
-
-        return 0
-    fi
 
     if [ ! -s "$SUMS" ]; then
         fail "Could not download SHA256SUMS of ${VERSION}, so ${NAME} can't be verified. Nothing was installed. Releases before v2.2.0 have none."
@@ -152,6 +138,11 @@ function check_podman {
 
 function do_install {
     local STAGING PREVIOUS CURRENT NAME
+
+    # Releases have binaries for amd64 and arm64 only...
+    if [ -z "$(binary_name)" ]; then
+        fail "lpod runs on amd64 (x86_64) and arm64 (aarch64), and this machine is $(uname -m). Nothing was installed."
+    fi
     STAGING="$(mktemp -d)"
 
     # shellcheck disable=SC2064
@@ -169,35 +160,23 @@ function do_install {
 
     # Download and verify everything before replacing anything, so a failed
     # download or checksum leaves a working install as it was...
-    if [ -z "$BRANCH" ]; then
-        fetch SHA256SUMS "${STAGING}/SHA256SUMS" 2>/dev/null || rm -f "${STAGING}/SHA256SUMS"
-    fi
+    fetch SHA256SUMS "${STAGING}/SHA256SUMS" 2>/dev/null || rm -f "${STAGING}/SHA256SUMS"
 
     for NAME in "${FILES[@]}"; do
         fetch "$NAME" "${STAGING}/${NAME}" || fail "Could not download ${NAME} (${VERSION})."
         verify "$NAME" "${STAGING}/${NAME}" "${STAGING}/SHA256SUMS"
     done
 
-    # The Go binary, which a branch, a release before v4.3.0 and other
-    # architectures don't have. Without it, the bash script is lpod...
-    local BINARY=""
+    # The Go binary, which a release before v4.3.0 doesn't have. Without
+    # it, the bash script is lpod...
+    local BINARY
+    BINARY="$(binary_name)"
 
-    if [ -z "$BRANCH" ]; then
-        BINARY="$(binary_name)"
-    fi
-
-    if [ -n "$BINARY" ]; then
-        if fetch "$BINARY" "${STAGING}/${BINARY}" 2>/dev/null; then
-            verify "$BINARY" "${STAGING}/${BINARY}" "${STAGING}/SHA256SUMS"
-        else
-            info "${VERSION} has no ${BINARY}, so lpod is the bash script."
-            BINARY=""
-        fi
-    fi
-
-    # A release has its version baked in; a branch says which branch it is...
-    if [ -n "$BRANCH" ]; then
-        sed -i "s/^LPOD_VERSION=\"dev\"\$/LPOD_VERSION=\"dev-${BRANCH//\//-}\"/" "${STAGING}/lpod"
+    if fetch "$BINARY" "${STAGING}/${BINARY}" 2>/dev/null; then
+        verify "$BINARY" "${STAGING}/${BINARY}" "${STAGING}/SHA256SUMS"
+    else
+        info "${VERSION} has no ${BINARY}, so lpod is the bash script."
+        BINARY=""
     fi
 
     mkdir -p "$INSTALL_DIR"
@@ -292,6 +271,12 @@ function main {
     fi
 
     command -v systemctl >/dev/null 2>&1 || fail "systemd is required."
+
+    # Branches aren't installed any more: CI builds binaries for releases
+    # only, and a pre-release is how to try what isn't released yet...
+    if [ -n "${LPOD_BRANCH:-}" ]; then
+        fail "lpod installs releases only, not the branch ${LPOD_BRANCH}. Try what isn't released yet with a pre-release, LPOD_VERSION=vX.Y.Z-rc.N, from ${REPOSITORY}/releases"
+    fi
 
     case "${1:-}" in
         --uninstall)

@@ -7,15 +7,15 @@ import (
 	"github.com/foxws/lpod/internal/selfupdate"
 )
 
-// newSelfUpdate returns "lpod self-update [VERSION|BRANCH] [--json]", which
+// newSelfUpdate returns "lpod self-update [VERSION] [--json]", which
 // "lpod self-upgrade" and "lpod upgrade" are too.
 func newSelfUpdate() *cobra.Command {
 	var asJSON bool
 
 	command := &cobra.Command{
-		Use:     "self-update [VERSION|BRANCH]",
+		Use:     "self-update [VERSION]",
 		Aliases: []string{"self-upgrade", "upgrade"},
-		Short:   "Upgrade lpod in place: to the latest release, a release such as v4.3.0, or a branch such as main",
+		Short:   "Upgrade lpod in place: to the latest release, a release such as v4.3.0, or a pre-release such as v4.4.0-rc.1",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := ""
@@ -23,7 +23,7 @@ func newSelfUpdate() *cobra.Command {
 				name = args[0]
 			}
 
-			target, err := selfupdate.Parse(name, selfupdate.Repository, selfupdate.Raw)
+			target, err := selfupdate.Parse(name, selfupdate.Repository)
 			if err != nil {
 				return err
 			}
