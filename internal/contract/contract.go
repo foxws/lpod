@@ -26,6 +26,10 @@ type Version struct {
 	// Home is the user's home directory, where paths such as suspend's
 	// visits file and the proxy's mounts are, or "" when it can't be read.
 	Home string `json:"home"`
+	// UnprivilegedPortStart is the lowest port rootless containers may
+	// publish (net.ipv4.ip_unprivileged_port_start), or nil when rootful
+	// or when it can't be read.
+	UnprivilegedPortStart *int `json:"unprivileged_port_start"`
 }
 
 // Host is what "lpod host --json" prints (host.json): how busy the host is,

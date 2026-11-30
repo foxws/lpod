@@ -1050,6 +1050,13 @@ function cmd_version_json {
     PODMAN_VERSION="$("${LPOD_PODMAN_BINARY:-podman}" version --format '{{.Client.Version}}' 2>/dev/null)"
     SYSTEMD_VERSION="$(systemctl --version 2>/dev/null | awk 'NR == 1 { print $2 }')"
 
+    # Only rootless containers are held to the lowest port they may publish...
+    local PORT_START=""
+
+    if [ "$(quadlet_scope)" == "rootless" ]; then
+        PORT_START="$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2> /dev/null)"
+    fi
+
     jq -n \
         --argjson contract "$LPOD_CONTRACT" \
         --arg lpod "${LPOD_VERSION#v}" \
@@ -1059,7 +1066,9 @@ function cmd_version_json {
         --arg user "$(id -un)" \
         --arg hostname "$(hostname)" \
         --arg home "${HOME:-}" \
-        '{contract: $contract, lpod: $lpod, podman: $podman, systemd: $systemd, scope: $scope, user: $user, hostname: $hostname, home: $home}'
+        --arg port_start "$PORT_START" \
+        '{contract: $contract, lpod: $lpod, podman: $podman, systemd: $systemd, scope: $scope, user: $user, hostname: $hostname, home: $home,
+          unprivileged_port_start: ($port_start | if test("^[0-9]+$") then tonumber else null end)}'
 }
 
 # "lpod apps [--json]": the installed applications, with their state...

@@ -31,6 +31,7 @@ func fakeHost(calls *[]string) Host {
 		Username: func() (string, error) { return "blue", nil },
 		Hostname: func() (string, error) { return "podman-01", nil },
 		Home:     func() (string, error) { return "/home/blue", nil },
+		ReadFile: func(string) ([]byte, error) { return []byte("80\n"), nil },
 	}
 }
 
@@ -48,6 +49,12 @@ func TestCollectReadsTheVersionsOfTheHost(t *testing.T) {
 		Hostname: "podman-01",
 		Home:     "/home/blue",
 	}
+
+	if got.UnprivilegedPortStart == nil || *got.UnprivilegedPortStart != 80 {
+		t.Errorf("got unprivileged_port_start %v, want 80", got.UnprivilegedPortStart)
+	}
+
+	got.UnprivilegedPortStart = nil
 
 	if got != want {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -81,8 +88,9 @@ func TestCollectSaysRootfulForRoot(t *testing.T) {
 	host := fakeHost(&calls)
 	host.Geteuid = func() int { return 0 }
 
-	if got := Collect(context.Background(), "dev", host).Scope; got != "rootful" {
-		t.Errorf("got %s, want rootful", got)
+	got := Collect(context.Background(), "dev", host)
+	if got.Scope != "rootful" || got.UnprivilegedPortStart != nil {
+		t.Errorf("got scope %s and unprivileged_port_start %v, want rootful and none", got.Scope, got.UnprivilegedPortStart)
 	}
 }
 
@@ -95,11 +103,12 @@ func TestCollectLeavesOutWhatItCantRead(t *testing.T) {
 		Username: func() (string, error) { return "", failure },
 		Hostname: func() (string, error) { return "", failure },
 		Home:     func() (string, error) { return "", failure },
+		ReadFile: func(string) ([]byte, error) { return nil, failure },
 	}
 
 	got := Collect(context.Background(), "dev", host)
 
-	if got.Podman != "" || got.Systemd != "" || got.User != "" || got.Hostname != "" || got.Home != "" {
+	if got.Podman != "" || got.Systemd != "" || got.User != "" || got.Hostname != "" || got.Home != "" || got.UnprivilegedPortStart != nil {
 		t.Errorf("got %+v, want empty versions and names", got)
 	}
 
