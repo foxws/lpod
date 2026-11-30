@@ -494,6 +494,14 @@ func (c Client) Secrets(ctx context.Context) ([]Secret, error) {
 	return secrets, c.json(ctx, &secrets, append([]string{"secret", "inspect", "--"}, ids...)...)
 }
 
+// SecretExists says whether there's a secret named name. A podman that
+// fails counts as no.
+func (c Client) SecretExists(ctx context.Context, name string) bool {
+	_, err := c.Run(ctx, c.Binary, "secret", "exists", "--", name)
+
+	return err == nil
+}
+
 // Pull runs "podman pull" for ref, which has been checked (see
 // images.ValidReference).
 func (c Client) Pull(ctx context.Context, ref string) error {
