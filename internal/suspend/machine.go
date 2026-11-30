@@ -110,12 +110,16 @@ func (m Machine) Enable(ctx context.Context, app Application, r io.Reader) error
 		bases = append(bases, base)
 	}
 
+	if err := settings.Check(bases, app.MainContainer); err != nil {
+		return err
+	}
+
 	required, err := m.required(ctx, app)
 	if err != nil {
 		return err
 	}
 
-	if err := settings.Check(bases, app.MainContainer, required); err != nil {
+	if err := settings.CheckRequired(required); err != nil {
 		return err
 	}
 

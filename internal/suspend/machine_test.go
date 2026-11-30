@@ -183,11 +183,8 @@ func TestEnableRefusesWhatCheckRefuses(t *testing.T) {
 		}
 	}
 
-	// Reading what the main unit needs changes nothing...
-	for _, call := range h.calls {
-		if !strings.HasPrefix(call, "systemctl --user show ") {
-			t.Errorf("call: %s", call)
-		}
+	if len(h.calls) > 0 {
+		t.Errorf("calls: %v", h.calls)
 	}
 }
 

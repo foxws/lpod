@@ -65,9 +65,8 @@ type IdleCommand struct {
 
 // Check checks the settings for an application whose container Quadlets
 // are containers, by name without ".container", and whose main unit's
-// container is main, which never pauses. Nor do the containers in required,
-// which the main unit needs: stopping one would stop the application too.
-func (s Settings) Check(containers []string, main string, required []string) error {
+// container is main, which never pauses.
+func (s Settings) Check(containers []string, main string) error {
 	if len(s.Containers) == 0 || len(s.Containers) > MaxContainers {
 		return fmt.Errorf("containers names the containers that may pause: from 1 to %d.", MaxContainers) //nolint:staticcheck // printed as it is
 	}
@@ -78,8 +77,6 @@ func (s Settings) Check(containers []string, main string, required []string) err
 			return fmt.Errorf("%s isn't a container Quadlet of the application.", container) //nolint:staticcheck // printed as it is
 		case container == main:
 			return fmt.Errorf("%s is the application's main container, which keeps running.", container) //nolint:staticcheck // printed as it is
-		case slices.Contains(required, container):
-			return fmt.Errorf("%s is a container the application's main unit needs (Requires= or BindsTo=), so pausing it would stop the application.", container) //nolint:staticcheck // printed as it is
 		case slices.Contains(s.Containers[:i], container):
 			return fmt.Errorf("%s is in containers twice.", container) //nolint:staticcheck // printed as it is
 		}
@@ -103,6 +100,19 @@ func (s Settings) Check(containers []string, main string, required []string) err
 
 	if !filepath.IsAbs(s.Visits) || filepath.Clean(s.Visits) != s.Visits || strings.ContainsAny(s.Visits, "\r\n\x00%") {
 		return fmt.Errorf("visits is the absolute path of the file the proxy writes a line to for each visit, not %q.", s.Visits) //nolint:staticcheck // printed as it is
+	}
+
+	return nil
+}
+
+// CheckRequired refuses a container in required, which the application's
+// main unit needs (Requires= or BindsTo=): systemd would stop the
+// application with it. Enable asks systemd for them once Check passed.
+func (s Settings) CheckRequired(required []string) error {
+	for _, container := range s.Containers {
+		if slices.Contains(required, container) {
+			return fmt.Errorf("%s is a container the application's main unit needs (Requires= or BindsTo=), so pausing it would stop the application.", container) //nolint:staticcheck // printed as it is
+		}
 	}
 
 	return nil
