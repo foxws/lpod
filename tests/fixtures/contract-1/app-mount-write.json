@@ -1,0 +1,7 @@
+{
+    "contract": 1,
+    "file": {
+        "path": "/etc/caddy/sites/hello.Caddyfile",
+        "host": "/home/blue/.config/pods-proxy/sites/hello.Caddyfile"
+    }
+}

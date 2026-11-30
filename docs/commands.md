@@ -257,6 +257,24 @@ lpod writes these units:
 
 Suspend only starts what it paused itself: not a container the user stopped, nor anything while the main unit doesn't run. It forgets what it paused when the main unit restarts (its `InvocationID` changes), and starts those containers again. `lpod APP down` forgets it too, so a visit doesn't start what the user stopped. What it paused is kept in `~/.local/state/lpod/suspend/APP.json` (`/var/lib/lpod/suspend` as root), readable by the user only. `enable` again starts what was paused, then replaces the settings. `lpod APP suspend disable` starts what was paused and removes the units, and `lpod APP remove` removes them with the application.
 
+## Mounts
+
+`lpod APP mount` reads and writes files in the folders one of an application's containers bind-mounts from the host, by their paths inside the container. A tool such as Pods uses it to give a proxy its config, without a shell in the container, and whether the container runs or not. lpod finds the folder through the container's Quadlet, with its drop-ins, and knows nothing about what the files are. It's only in lpod in Go.
+
+```bash
+lpod pods-proxy mount write /etc/caddy/sites/hello.Caddyfile --stdin --json < hello.Caddyfile
+lpod pods-proxy mount read /etc/caddy/Caddyfile --json
+lpod pods-proxy mount rename /etc/caddy/.Caddyfile.new /etc/caddy/Caddyfile --json
+lpod pods-proxy mount remove /etc/caddy/sites/hello.caddy --json
+```
+
+- **The container** is the application's main one, or the container Quadlet `--container NAME` names, without `.container`.
+- **Bind mounts** are its `Volume=SOURCE:DESTINATION[:OPTIONS]` lines whose `SOURCE` is a path, absolute or relative to the Quadlet's folder (`./config`), and its `Mount=type=bind` lines. A source may use `%h`, `%t`, `%u`, `%U` and `%%`, which lpod resolves as systemd does, and leaves out a mount whose specifier it can't tell. Named and anonymous volumes aren't folders lpod can find, so paths in them are refused.
+- **A path** is absolute and clean, inside the container. It's in the most specific mount that holds it, and is never the mount itself. A path that goes through a symlink on the host, below the mount's folder, is refused, and lpod never reads or changes anything outside that folder, even when the container swaps a folder in it for a symlink meanwhile. The mount's folder must be on the host.
+- **A read-only mount** (`ro`) is only read-only for the container: lpod reads and changes files in it as in any other. It's the safer way to give a container its config, since the container can't change it, or plant anything in it.
+- **`write`** reads up to 1 MiB from stdin, makes the folders the file needs, and writes it through a file next to it that replaces it, so the container never reads half of one. A file that's there keeps its mode, without write for group and others, and a new one is readable by everyone.
+- **`rename`** stays within one mount and replaces what's at `TO`. **`remove`** checks every path first, so a wrong one removes nothing, and skips the ones that are gone.
+
 ## JSON contract
 
 Tools such as Pods manage a host by running these commands over SSH. With `--json`, each one prints a single JSON object with a `contract` key, the version of the shapes below. A tool refuses a contract it doesn't know, and a breaking change to any of them bumps it. They need [jq](https://jqlang.org).
@@ -272,6 +290,10 @@ Tools such as Pods manage a host by running these commands over SSH. With `--jso
 | `lpod APP files --json` | `files`: the application's Quadlets, each followed by its drop-ins from the directory next to it (`NAME.container.d/FILE.conf`), with their `name`, `path` and `content` |
 | `lpod APP files remove NAME... --json` | `removed`: the names it removed. Each `NAME` is a file as `APP files` names it: a Quadlet, whose unit stops, or a drop-in next to one (`NAME.container.d/FILE.conf`). A Quadlet of an application installed with `podman quadlet install --application` stops and is removed on its own, as `podman quadlet rm` would refuse it, or remove the whole application; one installed on its own goes through `podman quadlet rm --force`. Every name must be a file of the application, or nothing is removed. lpod's own drop-ins (`lpod-*.conf`) are refused. systemd is reloaded once afterwards |
 | `lpod APP files write NAME --stdin --json` | `file`: the drop-in it wrote, with its `name`, `path` and `content`. `NAME` is a drop-in as `APP files` names it (`NAME.container.d/FILE.conf`), next to one of the application's Quadlets, and the content (up to 256 KiB) comes from stdin. It replaces the file when it exists, and creates the drop-in directory when it doesn't. lpod's own drop-ins (`lpod-*.conf`) and symlinks are refused. systemd is reloaded afterwards; running units pick it up when they restart |
+| `lpod APP mount read PATH [--container NAME] --json` | `file`: the file at `PATH` inside the container, with its `path`, where it is on the `host` and its `content`, or `null` when there's none. See [Mounts](#mounts). Only in lpod in Go |
+| `lpod APP mount write PATH --stdin [--container NAME] --json` | `file`: the `path` and `host` of the file it wrote from stdin, up to 1 MiB |
+| `lpod APP mount rename FROM TO [--container NAME] --json` | `{"ok": true}`. Moves a file within one mount, replacing what's at `TO` |
+| `lpod APP mount remove PATH... [--container NAME] --json` | `removed`: the paths it removed, as they were given. One that's gone already is skipped |
 | `lpod APP logs --json [--lines N] [--since TIME\|boot]` | `entries`: the journal of the application's containers, pods and kubes, as `time`, `unit`, `priority` and `message`. `--lines` is the last 100 by default, up to 99999, and `--since` takes what journalctl does, such as `2026-11-18` or `-1h` |
 | `lpod APP up\|down\|restart --json [--no-block]` | `{"ok": true}`. `up` and `restart` act on the main unit, `down` stops every unit of the application. An on-demand application that sleeps is woken instead (see [On-demand](#on-demand)). With `--no-block`, it returns without waiting for systemd. An option the action doesn't take is refused |
 | `lpod APP reload --json [--no-block]` | `{"ok": true}`. Reloads the application's main unit (`systemctl reload`), which runs what its Quadlet's `ReloadCmd=` or `ReloadSignal=` says, such as `caddy reload` for a proxy. A unit without one, or that isn't running, fails with systemd's message. With `--no-block`, it returns without waiting for systemd. Only in lpod in Go |
