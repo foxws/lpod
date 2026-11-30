@@ -8,12 +8,27 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-# The lpod to test: the bash script, or LPOD_UNDER_TEST, such as a Go build
-# with lpod.sh next to it. The tests run it from another directory, so a
-# relative path is made absolute...
-LPOD="$(realpath -s "${LPOD_UNDER_TEST:-${ROOT}/bin/lpod}")"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+
+# The lpod to test: LPOD_UNDER_TEST, a Go build with lpod.sh next to it, or
+# else one built here from the checkout. The bash script answers only what
+# the binary hands it, so it isn't tested on its own. The tests run lpod
+# from another directory, so a relative path is made absolute...
+if [ -z "${LPOD_UNDER_TEST:-}" ]; then
+    mkdir -p "${WORK}/bin"
+
+    if ! (cd "$ROOT" && CGO_ENABLED=0 go build -o "${WORK}/bin/lpod" ./cmd/lpod); then
+        echo "Couldn't build lpod. Install Go, or set LPOD_UNDER_TEST to a build with lpod.sh next to it." >&2
+
+        exit 1
+    fi
+
+    cp "${ROOT}/bin/lpod" "${WORK}/bin/lpod.sh"
+    LPOD_UNDER_TEST="${WORK}/bin/lpod"
+fi
+
+LPOD="$(realpath -s "$LPOD_UNDER_TEST")"
 
 export PATH="${ROOT}/tests/stubs:${PATH}"
 export LPOD_PODMAN_BINARY="${ROOT}/tests/stubs/podman"
@@ -312,17 +327,14 @@ calls "$QUADLET_LIST" 1
 calls "$PODMAN_PS" 1
 calls "$PODMAN_STATS" 0
 
-# What lpod in Go reads with Podman's parser, which the bash script reads
-# wrong. The bash script stays for branch installs until it's removed...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    test_case "Quadlets are read like Quadlet reads them, with their drop-ins"
-    printf '[Network]\nNetworkName = demo\n' > "${LPOD_TEST_HOST}/quadlets/demo.network"
-    mkdir -p "${LPOD_TEST_HOST}/quadlets/container.d"
-    printf '[Container]\nNetwork=podman\n' > "${LPOD_TEST_HOST}/quadlets/container.d/lpod-test.conf"
-    lpod networks --json
-    check 'first(.networks[] | select(.name == "demo")).quadlet == "demo.network"'
-    check 'first(.networks[] | select(.name == "podman")).applications == ["demo", "glance"]'
-fi
+# What lpod reads with Podman's parser, as Quadlet reads it...
+test_case "Quadlets are read like Quadlet reads them, with their drop-ins"
+printf '[Network]\nNetworkName = demo\n' > "${LPOD_TEST_HOST}/quadlets/demo.network"
+mkdir -p "${LPOD_TEST_HOST}/quadlets/container.d"
+printf '[Container]\nNetwork=podman\n' > "${LPOD_TEST_HOST}/quadlets/container.d/lpod-test.conf"
+lpod networks --json
+check 'first(.networks[] | select(.name == "demo")).quadlet == "demo.network"'
+check 'first(.networks[] | select(.name == "podman")).applications == ["demo", "glance"]'
 
 test_case "containers"
 lpod containers --json
@@ -371,15 +383,10 @@ check '.container.networks == [{"name": "demo", "ip": "10.89.0.4"}]'
 keeps_contract container-inspect '.container'
 calls "$QUADLET_LIST" 1
 
-# The bash script samples every container for one container's CPU and
-# memory...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls "systemctl --user show --property=Id,NRestarts --timestamp=unix -- demo-app.service" 1
-    calls "podman stats --no-stream --format {{json .}} -- demo-app" 1
-    calls "$PODMAN_STATS" 0
-else
-    calls "$PODMAN_STATS" 1
-fi
+# It samples only that container's CPU and memory...
+calls "systemctl --user show --property=Id,NRestarts --timestamp=unix -- demo-app.service" 1
+calls "podman stats --no-stream --format {{json .}} -- demo-app" 1
+calls "$PODMAN_STATS" 0
 
 forget_calls
 lpod container demo-valkey restart --json
@@ -399,20 +406,17 @@ check '.container.restart_policy == "on-failure"'
 lpod container scratch inspect --json
 check '.container | .quadlet == null and .environment == [] and .cpu == null and .restart_policy == null'
 
-# lpod in Go reads drop-ins, which the bash script doesn't, and splits
-# Environment= as Quadlet does. It doesn't sample a container that doesn't
+# lpod reads drop-ins, and splits Environment= as Quadlet does. It doesn't sample a container that doesn't
 # run...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    printf '%s\n' '[Container]' 'Environment="GREETING=hello world" TZ=UTC' > "${LPOD_TEST_HOST}/quadlets/demo-app.container.d/lpod-test.conf"
-    lpod container demo-app inspect --json
-    check '.container | .environment == [{"name": "GREETING", "value": "hello world"}, {"name": "TZ", "value": "UTC"}] and .restart_policy == "no"'
-    check '.container.health_check.last_check == "2026-11-26T10:00:01+00:00"'
-    forget_calls
-    lpod container 444444444444 inspect --json
-    check '.container.name == "scratch"'
-    calls_like "^podman stats" 0
-    calls_like "^systemctl" 0
-fi
+printf '%s\n' '[Container]' 'Environment="GREETING=hello world" TZ=UTC' > "${LPOD_TEST_HOST}/quadlets/demo-app.container.d/lpod-test.conf"
+lpod container demo-app inspect --json
+check '.container | .environment == [{"name": "GREETING", "value": "hello world"}, {"name": "TZ", "value": "UTC"}] and .restart_policy == "no"'
+check '.container.health_check.last_check == "2026-11-26T10:00:01+00:00"'
+forget_calls
+lpod container 444444444444 inspect --json
+check '.container.name == "scratch"'
+calls_like "^podman stats" 0
+calls_like "^systemctl" 0
 
 test_case "container NAME logs reads the unit's journal, or Podman's logs outside Quadlet"
 lpod container systemd-glance logs --json
@@ -432,16 +436,13 @@ lpod_status container ghost logs --json
 exited_with 1
 said "No container named ghost."
 
-# The bash script keeps Podman's offset in the times, and reads the first
-# word of a line without a time as one...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    forget_calls
-    lpod container scratch logs --json
-    check '[.entries[].time] == ["2026-11-18T11:06:40+00:00", "2026-11-18T11:06:41+00:00", null]'
-    check '.entries[2].message == "a line without a time"'
-    calls "podman logs --timestamps --tail 200 -- 4444444444444444444444444444444444444444444444444444444444444444" 1
-    calls_like "^podman stats" 0
-fi
+# The times are in UTC, and a line without a time keeps its first word...
+forget_calls
+lpod container scratch logs --json
+check '[.entries[].time] == ["2026-11-18T11:06:40+00:00", "2026-11-18T11:06:41+00:00", null]'
+check '.entries[2].message == "a line without a time"'
+calls "podman logs --timestamps --tail 200 -- 4444444444444444444444444444444444444444444444444444444444444444" 1
+calls_like "^podman stats" 0
 
 test_case "container NAME stats samples one running container"
 lpod container demo-app stats --json
@@ -454,12 +455,10 @@ lpod_status container ghost stats --json
 exited_with 1
 said "No container named ghost."
 
-# The bash script runs podman stats for a container that doesn't run, and
-# passes it the name as it was given...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls "podman stats --no-stream --format {{json .}} -- demo-app" 1
-    calls_like "^podman stats" 1
-fi
+# It runs podman stats only for a running container, by its name, after
+# --...
+calls "podman stats --no-stream --format {{json .}} -- demo-app" 1
+calls_like "^podman stats" 1
 
 test_case "apps"
 lpod apps --json
@@ -489,12 +488,8 @@ check 'first(.containers[] | select(.name == "scratch")) | .started_at == null a
 check '[.containers[].name] | index("5555-infra") == null'
 lpod container demo-app inspect --json
 
-# lpod in Go writes every time in UTC, as the contract's other times...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    check '.container.created_at == "2026-11-26T10:00:00+00:00"'
-else
-    check '.container.created_at == "2026-11-26T10:00:00Z"'
-fi
+# lpod writes every time in UTC, as the contract's other times...
+check '.container.created_at == "2026-11-26T10:00:00+00:00"'
 
 lpod container scratch inspect --json
 check '.container.created_at == null'
@@ -564,12 +559,10 @@ check '[.checks[] | select(.id == "proxy-certificate")] == []'
 keeps_contract doctor '.'
 keeps_contract doctor '.checks[0]'
 
-# lpod in Go checks for curl or wget, which self-update needs, and leaves
+# lpod checks for curl or wget, which self-update needs, and leaves
 # the proxy's certificate and APP_URL to Pods and the developer tools...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    check 'first(.checks[] | select(.id == "download")).status == "ok"'
-    check '[.checks[] | select(.id == "app-url")] == []'
-fi
+check 'first(.checks[] | select(.id == "download")).status == "ok"'
+check '[.checks[] | select(.id == "app-url")] == []'
 
 if [ "$(id -u)" -ne 0 ]; then
     check 'first(.checks[] | select(.id == "linger")).status == "ok"'
@@ -589,14 +582,12 @@ lpod_status doctor --json
 check 'first(.checks[] | select(.id == "failed-services")) | .status == "warn" and .message == "These applications'"'"' services have failed: glance.service demo-ondemand.socket (1 other unit(s) failed: app-nvidia\\x2dsettings\\x2dload@autostart.service)"'
 check 'first(.checks[] | select(.id == "storage")) | .status == "warn" and (.fix | contains("podman system reset"))'
 
-# lpod in Go warns about a failed podman auto-update, whose timer lpod sets
-# up, where the bash script lists it with the other units...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    printf 'podman-auto-update.service\napp-nvidia\x2dsettings\x2dload@autostart.service\n' > "${LPOD_TEST_HOST}/failed-units"
-    lpod_status doctor --json
-    check 'first(.checks[] | select(.id == "auto-update")) | .status == "warn" and (.fix | contains("podman-auto-update.service"))'
-    check 'first(.checks[] | select(.id == "failed-services")) | .status == "ok" and (.message | contains("podman-auto-update") | not)'
-fi
+# lpod warns about a failed podman auto-update, whose timer lpod sets up,
+# apart from the other units...
+printf 'podman-auto-update.service\napp-nvidia\x2dsettings\x2dload@autostart.service\n' > "${LPOD_TEST_HOST}/failed-units"
+lpod_status doctor --json
+check 'first(.checks[] | select(.id == "auto-update")) | .status == "warn" and (.fix | contains("podman-auto-update.service"))'
+check 'first(.checks[] | select(.id == "failed-services")) | .status == "ok" and (.message | contains("podman-auto-update") | not)'
 
 if [ "$(id -u)" -ne 0 ]; then
     check 'first(.checks[] | select(.id == "linger")) | .status == "warn" and (.fix | startswith("loginctl enable-linger"))'
@@ -608,12 +599,8 @@ fi
 test_case "image pull pulls the reference, and a failed pull fails with podman's error"
 lpod image pull docker.io/library/valkey:9 --json && check '.ok'
 
-# lpod in Go passes the reference after --...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls "podman pull --quiet -- docker.io/library/valkey:9" 1
-else
-    calls "podman pull --quiet docker.io/library/valkey:9" 1
-fi
+# lpod passes the reference after --...
+calls "podman pull --quiet -- docker.io/library/valkey:9" 1
 
 lpod_status image pull docker.io/library/missing:1 --json
 exited_with 1
@@ -626,11 +613,7 @@ jq --arg id "$UNUSED" '. + [{Id: $id, Names: ["docker.io/library/alpine:3"], Con
     "${LPOD_TEST_HOST}/images.json" > "${WORK}/images.json" && mv "${WORK}/images.json" "${LPOD_TEST_HOST}/images.json"
 lpod image rm "${UNUSED:0:12}" --json && check '.ok'
 
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls "podman image rm -- ${UNUSED:0:12}" 1
-else
-    calls "podman image rm ${UNUSED:0:12}" 1
-fi
+calls "podman image rm -- ${UNUSED:0:12}" 1
 
 lpod_status image rm "${OLD_VALKEY:0:12}" --json
 exited_with 1
@@ -648,13 +631,10 @@ check '.removed == ["e5e5e5e5e5e5", "f6f6f6f6f6f6"] and .reclaimed == 12000000'
 keeps_contract image-prune '.'
 calls "podman image prune --all --force" 1
 
-# lpod in Go counts the images the prune removed, where the bash script
-# counts every image no container uses, before the prune...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    printf '%s\n' "$(printf 'f6%.0s' {1..32})" > "${LPOD_TEST_HOST}/pruned-image"
-    lpod images prune --json
-    check '.removed == ["f6f6f6f6f6f6"] and .reclaimed == 4000000'
-fi
+# lpod counts the images the prune removed...
+printf '%s\n' "$(printf 'f6%.0s' {1..32})" > "${LPOD_TEST_HOST}/pruned-image"
+lpod images prune --json
+check '.removed == ["f6f6f6f6f6f6"] and .reclaimed == 4000000'
 
 test_case "containers, volumes and networks prune report what they removed"
 printf '%s\n' "$(printf 'ab%.0s' {1..32})" > "${LPOD_TEST_HOST}/pruned-container"
@@ -665,13 +645,8 @@ check '. == {"contract": 1, "removed": ["abababababab"], "reclaimed": null}'
 keeps_contract container-prune '.'
 lpod volumes prune --json
 
-# An anonymous volume's name is 64 characters, which lpod in Go keeps, where
-# the bash script cuts it like an ID...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    check '.removed == ["demo-cache", "'"$(printf '9c%.0s' {1..32})"'"] and .reclaimed == null'
-else
-    check '.removed == ["demo-cache", "9c9c9c9c9c9c"] and .reclaimed == null'
-fi
+# An anonymous volume's name is 64 characters, which lpod keeps...
+check '.removed == ["demo-cache", "'"$(printf '9c%.0s' {1..32})"'"] and .reclaimed == null'
 
 keeps_contract volume-prune '.'
 lpod networks prune --json
@@ -709,12 +684,8 @@ lpod container scratch start --json && check '.ok'
 calls_like "^podman start (-- )?scratch$" 1
 lpod container 444444444444 stop --json && check '.ok'
 
-# lpod in Go acts on the container it found, by its name, after --...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls "podman stop -- scratch" 1
-else
-    calls "podman stop 444444444444" 1
-fi
+# lpod acts on the container it found, by its name, after --...
+calls "podman stop -- scratch" 1
 
 calls_like "^systemctl .*(start|stop|restart)" 0
 
@@ -733,15 +704,11 @@ check '. == {"contract": 1, "exit_code": 3, "stdout": "out\n", "stderr": "err\n"
 keeps_contract container-exec '.'
 lpod container demo-app exec --user www-data --workdir /app --json -- true && check '.exit_code == 0'
 
-# lpod in Go joins the values to their flags, and passes the container
+# lpod joins the values to their flags, and passes the container
 # after --...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls "podman exec --user=www-data --workdir=/app -- demo-app true" 1
-    lpod container demo-app exec --user -x --json -- true && check '.exit_code == 0'
-    calls "podman exec --user=-x -- demo-app true" 1
-else
-    calls "podman exec --user www-data --workdir /app demo-app true" 1
-fi
+calls "podman exec --user=www-data --workdir=/app -- demo-app true" 1
+lpod container demo-app exec --user -x --json -- true && check '.exit_code == 0'
+calls "podman exec --user=-x -- demo-app true" 1
 
 lpod container demo-app exec --json -- sh -c 'head -c 70000 /dev/zero | tr "\0" a'
 check '(.stdout | length) == 65536'
@@ -786,30 +753,25 @@ calls_like "^systemctl --user stop (-- )?demo-app.service demo-valkey.service$" 
 lpod demo down --no-block --json && check '.ok'
 calls_like "^systemctl --user --no-block stop (-- )?demo-app.service demo-valkey.service$" 1
 
-# lpod in Go reads the application from its Quadlets alone, and refuses an
-# option the action doesn't take, which the bash script ignores...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls_like "^podman (ps|stats)" 0
-    forget_calls
-    lpod_status demo up --no-blok --json
-    exited_with 1
-    said "Unknown option: --no-blok"
-    calls_like "^systemctl" 0
-fi
+# lpod reads the application from its Quadlets alone, and refuses an option
+# the action doesn't take...
+calls_like "^podman (ps|stats)" 0
+forget_calls
+lpod_status demo up --no-blok --json
+exited_with 1
+said "Unknown option: --no-blok"
+calls_like "^systemctl" 0
 
-# The bash script has no APP reload...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    test_case "APP reload reloads the main unit, as its Quadlet says"
-    lpod demo reload --json && check '.ok'
-    keeps_contract ok '.'
-    calls "systemctl --user reload -- demo-app.service" 1
-    lpod demo reload --no-block --json && check '.ok'
-    calls "systemctl --user --no-block reload -- demo-app.service" 1
-    calls_like "^podman (ps|stats)" 0
-    lpod_status ghost reload --json
-    exited_with 1
-    said "No application or Quadlet named ghost is installed."
-fi
+test_case "APP reload reloads the main unit, as its Quadlet says"
+lpod demo reload --json && check '.ok'
+keeps_contract ok '.'
+calls "systemctl --user reload -- demo-app.service" 1
+lpod demo reload --no-block --json && check '.ok'
+calls "systemctl --user --no-block reload -- demo-app.service" 1
+calls_like "^podman (ps|stats)" 0
+lpod_status ghost reload --json
+exited_with 1
+said "No application or Quadlet named ghost is installed."
 
 test_case "APP down --force kills every service, and clears its failed state"
 lpod demo down --force --json && check '.ok'
@@ -817,12 +779,8 @@ calls_like "^systemctl --user --no-block stop (-- )?demo-app.service demo-valkey
 calls_like "^systemctl --user kill --signal=SIGKILL (-- )?demo-app.service demo-valkey.service$" 1
 calls_like "^systemctl --user reset-failed (-- )?demo-app.service demo-valkey.service$" 1
 
-# lpod in Go looks at the units with systemctl show...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls "systemctl --user show --property=Id,ActiveState --timestamp=unix -- demo-app.service demo-valkey.service" 1
-else
-    calls "systemctl --user --quiet is-active demo-app.service demo-valkey.service" 1
-fi
+# lpod looks at the units with systemctl show...
+calls "systemctl --user show --property=Id,ActiveState --timestamp=unix -- demo-app.service demo-valkey.service" 1
 
 lpod_status demo up --force --json
 exited_with 1
@@ -874,11 +832,9 @@ test_case "APP redeploy --no-block hands the work to a transient unit"
 lpod demo redeploy --no-block --json && check '.ok'
 calls_like "^systemd-run --quiet --collect --no-block --user --unit lpod-redeploy-demo (-- )?/.+ demo redeploy --json$" 1
 
-# lpod in Go runs its own binary there, not the bash script it hands
-# other commands to...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls "systemd-run --quiet --collect --no-block --user --unit lpod-redeploy-demo -- ${LPOD} demo redeploy --json" 1
-fi
+# lpod runs its own binary there, not the bash script it hands other
+# commands to...
+calls "systemd-run --quiet --collect --no-block --user --unit lpod-redeploy-demo -- ${LPOD} demo redeploy --json" 1
 calls_like "^(podman pull|systemctl .*restart)" 0
 
 HELLO='{"files": [
@@ -910,17 +866,13 @@ lpod quadlet check --stdin --json <<< '{"files": [{"name": "hello.container", "c
 check '. == {"contract": 1, "valid": false, "errors": ["converting \"hello.container\": unsupported key '"'"'Imagee'"'"' in group '"'"'Container'"'"'"], "units": []}'
 keeps_contract quadlet-check-invalid '.'
 
-# The bash script counts an installed Quadlet's unit as the files' when its
-# name starts with a file's base name, and an error about it when it contains
-# a file's name. lpod in Go goes by the unit's SourcePath= and the file's
-# name in quotes...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    mkdir -p "$INSTALLED"
-    printf '[Container]\nImage=docker.io/library/hello-world\n' > "${INSTALLED}/hello-world.container"
-    printf '[Container]\nImagee=docker.io/library/broken\n' > "${INSTALLED}/xhello.container"
-    lpod quadlet check --stdin --json <<< '{"files": [{"name": "hello.container", "content": "[Container]\nImage=docker.io/library/hello-world\n"}]}'
-    check '. == {"contract": 1, "valid": true, "errors": [], "units": ["hello.service"]}'
-fi
+# lpod goes by an installed unit's SourcePath=, and by the file's name in
+# quotes in an error, not by names that start with or contain a file's...
+mkdir -p "$INSTALLED"
+printf '[Container]\nImage=docker.io/library/hello-world\n' > "${INSTALLED}/hello-world.container"
+printf '[Container]\nImagee=docker.io/library/broken\n' > "${INSTALLED}/xhello.container"
+lpod quadlet check --stdin --json <<< '{"files": [{"name": "hello.container", "content": "[Container]\nImage=docker.io/library/hello-world\n"}]}'
+check '. == {"contract": 1, "valid": true, "errors": [], "units": ["hello.service"]}'
 
 test_case "quadlet check and install refuse a file name that isn't a plain Quadlet's, before writing anything"
 
@@ -1145,110 +1097,102 @@ lpod_status demo files write demo-app.container.d/a.conf --stdin --force --json 
 exited_with 1
 said "Unknown option: --force"
 
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    # demo-app mounts a folder of the home directory at /etc/demo, through a
-    # drop-in, and a read-only one next to its Quadlet at /certs...
-    function mount_demo {
-        mkdir -p "$DROPINS" "${HOME}/demo-config" "${LPOD_TEST_HOST}/quadlets/demo-certs"
-        printf '[Container]\nVolume=%%h/demo-config:/etc/demo:rw,z\nVolume=./demo-certs:/certs:ro\n' > "${DROPINS}/mounts.conf"
-    }
+# demo-app mounts a folder of the home directory at /etc/demo, through a
+# drop-in, and a read-only one next to its Quadlet at /certs...
+function mount_demo {
+    mkdir -p "$DROPINS" "${HOME}/demo-config" "${LPOD_TEST_HOST}/quadlets/demo-certs"
+    printf '[Container]\nVolume=%%h/demo-config:/etc/demo:rw,z\nVolume=./demo-certs:/certs:ro\n' > "${DROPINS}/mounts.conf"
+}
 
-    test_case "APP mount write writes a file in a folder the main container bind-mounts, found through its Quadlet"
-    mount_demo
-    lpod demo mount write /etc/demo/sites/hello.conf --stdin --json < <(printf 'hello\n')
-    check ". == {\"contract\": 1, \"file\": {\"path\": \"/etc/demo/sites/hello.conf\", \"host\": \"${HOME}/demo-config/sites/hello.conf\"}}"
-    keeps_contract app-mount-write '.file'
-    holds "the file wasn't written on the host" test "$(cat "${HOME}/demo-config/sites/hello.conf")" == hello
-    holds "a temporary file was left behind" test -z "$(find "${HOME}/demo-config" -name '*.lpod-new')"
-    calls "systemctl --user daemon-reload" 0
-    calls_like "^podman (exec|start|run)" 0
+test_case "APP mount write writes a file in a folder the main container bind-mounts, found through its Quadlet"
+mount_demo
+lpod demo mount write /etc/demo/sites/hello.conf --stdin --json < <(printf 'hello\n')
+check ". == {\"contract\": 1, \"file\": {\"path\": \"/etc/demo/sites/hello.conf\", \"host\": \"${HOME}/demo-config/sites/hello.conf\"}}"
+keeps_contract app-mount-write '.file'
+holds "the file wasn't written on the host" test "$(cat "${HOME}/demo-config/sites/hello.conf")" == hello
+holds "a temporary file was left behind" test -z "$(find "${HOME}/demo-config" -name '*.lpod-new')"
+calls "systemctl --user daemon-reload" 0
+calls_like "^podman (exec|start|run)" 0
 
-    test_case "APP mount read prints a file of a mount, or null without one"
-    mount_demo
-    printf 'old\n' > "${HOME}/demo-config/demo.conf"
-    printf 'cert\n' > "${LPOD_TEST_HOST}/quadlets/demo-certs/root.crt"
-    lpod demo mount read /etc/demo/demo.conf --json
-    check ". == {\"contract\": 1, \"file\": {\"path\": \"/etc/demo/demo.conf\", \"host\": \"${HOME}/demo-config/demo.conf\", \"content\": \"old\\n\"}}"
-    keeps_contract app-mount-read '.file'
-    lpod demo mount read /certs/root.crt --container demo-app --json
-    check '.file.content == "cert\n"'
-    lpod demo mount read /etc/demo/missing.conf --json
-    check '. == {"contract": 1, "file": null}'
+test_case "APP mount read prints a file of a mount, or null without one"
+mount_demo
+printf 'old\n' > "${HOME}/demo-config/demo.conf"
+printf 'cert\n' > "${LPOD_TEST_HOST}/quadlets/demo-certs/root.crt"
+lpod demo mount read /etc/demo/demo.conf --json
+check ". == {\"contract\": 1, \"file\": {\"path\": \"/etc/demo/demo.conf\", \"host\": \"${HOME}/demo-config/demo.conf\", \"content\": \"old\\n\"}}"
+keeps_contract app-mount-read '.file'
+lpod demo mount read /certs/root.crt --container demo-app --json
+check '.file.content == "cert\n"'
+lpod demo mount read /etc/demo/missing.conf --json
+check '. == {"contract": 1, "file": null}'
 
-    test_case "APP mount rename moves a file within a mount, and remove removes files, skipping ones that are gone"
-    mount_demo
-    printf 'new\n' > "${HOME}/demo-config/.demo.conf.new"
-    printf 'old\n' > "${HOME}/demo-config/demo.conf"
-    lpod demo mount rename /etc/demo/.demo.conf.new /etc/demo/demo.conf --json
-    check '. == {"contract": 1, "ok": true}'
-    holds "the file wasn't replaced" test "$(cat "${HOME}/demo-config/demo.conf")" == new
-    lpod demo mount remove /etc/demo/demo.conf /etc/demo/gone.conf --json
-    check '. == {"contract": 1, "removed": ["/etc/demo/demo.conf"]}'
-    keeps_contract app-mount-remove '.'
-    holds "the file is still there" test ! -e "${HOME}/demo-config/demo.conf"
+test_case "APP mount rename moves a file within a mount, and remove removes files, skipping ones that are gone"
+mount_demo
+printf 'new\n' > "${HOME}/demo-config/.demo.conf.new"
+printf 'old\n' > "${HOME}/demo-config/demo.conf"
+lpod demo mount rename /etc/demo/.demo.conf.new /etc/demo/demo.conf --json
+check '. == {"contract": 1, "ok": true}'
+holds "the file wasn't replaced" test "$(cat "${HOME}/demo-config/demo.conf")" == new
+lpod demo mount remove /etc/demo/demo.conf /etc/demo/gone.conf --json
+check '. == {"contract": 1, "removed": ["/etc/demo/demo.conf"]}'
+keeps_contract app-mount-remove '.'
+holds "the file is still there" test ! -e "${HOME}/demo-config/demo.conf"
 
-    test_case "APP mount writes in a read-only mount, which is only read-only for the container"
-    mount_demo
-    lpod demo mount write /certs/root.crt --stdin --json < <(printf 'cert\n')
-    check ". == {\"contract\": 1, \"file\": {\"path\": \"/certs/root.crt\", \"host\": \"${LPOD_TEST_HOST}/quadlets/demo-certs/root.crt\"}}"
-    holds "the file wasn't written on the host" test "$(cat "${LPOD_TEST_HOST}/quadlets/demo-certs/root.crt")" == cert
-    lpod demo mount remove /certs/root.crt --json
-    check '. == {"contract": 1, "removed": ["/certs/root.crt"]}'
+test_case "APP mount writes in a read-only mount, which is only read-only for the container"
+mount_demo
+lpod demo mount write /certs/root.crt --stdin --json < <(printf 'cert\n')
+check ". == {\"contract\": 1, \"file\": {\"path\": \"/certs/root.crt\", \"host\": \"${LPOD_TEST_HOST}/quadlets/demo-certs/root.crt\"}}"
+holds "the file wasn't written on the host" test "$(cat "${LPOD_TEST_HOST}/quadlets/demo-certs/root.crt")" == cert
+lpod demo mount remove /certs/root.crt --json
+check '. == {"contract": 1, "removed": ["/certs/root.crt"]}'
 
-    test_case "APP mount refuses paths outside the mounts or through a symlink, and changes nothing"
-    mount_demo
-    mkdir -p "${WORK}/elsewhere"
-    ln -sfn "${WORK}/elsewhere" "${HOME}/demo-config/linked"
+test_case "APP mount refuses paths outside the mounts or through a symlink, and changes nothing"
+mount_demo
+mkdir -p "${WORK}/elsewhere"
+ln -sfn "${WORK}/elsewhere" "${HOME}/demo-config/linked"
 
-    for PATH_IN_CONTAINER in /etc/passwd /etc/demo /etc/demo/../passwd etc/demo/x /etc/demo/linked/x /data/x; do
-        lpod_status demo mount write "$PATH_IN_CONTAINER" --stdin --json < <(printf 'x')
-        exited_with 1
-    done
-
-    lpod_status demo mount write /etc/demo/linked/x --stdin --json < <(printf 'x')
-    said "goes through a symlink on the host, which lpod leaves alone."
-    lpod_status demo mount write /data/x --stdin --json < <(printf 'x')
-    said "isn't in a folder demo-app bind-mounts from the host."
-    holds "a file was written through a symlink" test -z "$(ls -A "${WORK}/elsewhere")"
-    lpod_status demo mount remove /etc/demo/x /etc/passwd --json
+for PATH_IN_CONTAINER in /etc/passwd /etc/demo /etc/demo/../passwd etc/demo/x /etc/demo/linked/x /data/x; do
+    lpod_status demo mount write "$PATH_IN_CONTAINER" --stdin --json < <(printf 'x')
     exited_with 1
+done
 
-    test_case "APP mount takes another container of the application, and needs stdin to write"
-    mount_demo
-    lpod_status demo mount read /etc/demo/x --container demo-valkey --json
-    exited_with 1
-    said "isn't in a folder demo-valkey bind-mounts from the host."
-    lpod_status demo mount read /etc/demo/x --container glance --json
-    exited_with 1
-    said "glance isn't a container Quadlet of demo."
-    lpod_status demo mount write /etc/demo/x --json < <(printf 'x')
-    exited_with 1
-    said "Usage: lpod APP mount write PATH --stdin [--container NAME] --json"
-fi
+lpod_status demo mount write /etc/demo/linked/x --stdin --json < <(printf 'x')
+said "goes through a symlink on the host, which lpod leaves alone."
+lpod_status demo mount write /data/x --stdin --json < <(printf 'x')
+said "isn't in a folder demo-app bind-mounts from the host."
+holds "a file was written through a symlink" test -z "$(ls -A "${WORK}/elsewhere")"
+lpod_status demo mount remove /etc/demo/x /etc/passwd --json
+exited_with 1
+
+test_case "APP mount takes another container of the application, and needs stdin to write"
+mount_demo
+lpod_status demo mount read /etc/demo/x --container demo-valkey --json
+exited_with 1
+said "isn't in a folder demo-valkey bind-mounts from the host."
+lpod_status demo mount read /etc/demo/x --container glance --json
+exited_with 1
+said "glance isn't a container Quadlet of demo."
+lpod_status demo mount write /etc/demo/x --json < <(printf 'x')
+exited_with 1
+said "Usage: lpod APP mount write PATH --stdin [--container NAME] --json"
 
 test_case "APP files remove removes Quadlets and drop-ins, and reloads systemd once"
 mkdir -p "$DROPINS"
 printf '[Container]\n' > "${DROPINS}/old.conf"
 
 # "podman quadlet rm" refuses a Quadlet of an application without
-# --recursive, which would remove the whole application, so the bash script
-# can't remove one. lpod in Go stops its unit and removes its file, as
-# Podman removes each Quadlet of an application...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    lpod demo files remove demo-valkey.container demo-app.container.d/old.conf --json
-    check '. == {"contract": 1, "removed": ["demo-valkey.container", "demo-app.container.d/old.conf"]}'
-    keeps_contract app-files-remove '.'
-    calls "systemctl --user stop -- demo-valkey.service" 1
-    calls_like "^podman quadlet rm" 0
-    calls "systemctl --user daemon-reload" 1
-    holds "old.conf is still there" test ! -e "${DROPINS}/old.conf"
-    holds "demo-valkey.container is still there" test ! -e "${LPOD_TEST_HOST}/quadlets/demo-valkey.container"
-    holds "demo-app.container went too" test -e "${LPOD_TEST_HOST}/quadlets/demo-app.container"
-else
-    lpod_status demo files remove demo-valkey.container demo-app.container.d/old.conf --json
-    exited_with 1
-    said "recursive option is not set"
-fi
+# --recursive, which would remove the whole application. lpod stops its
+# unit and removes its file, as Podman removes each Quadlet of an
+# application...
+lpod demo files remove demo-valkey.container demo-app.container.d/old.conf --json
+check '. == {"contract": 1, "removed": ["demo-valkey.container", "demo-app.container.d/old.conf"]}'
+keeps_contract app-files-remove '.'
+calls "systemctl --user stop -- demo-valkey.service" 1
+calls_like "^podman quadlet rm" 0
+calls "systemctl --user daemon-reload" 1
+holds "old.conf is still there" test ! -e "${DROPINS}/old.conf"
+holds "demo-valkey.container is still there" test ! -e "${LPOD_TEST_HOST}/quadlets/demo-valkey.container"
+holds "demo-app.container went too" test -e "${LPOD_TEST_HOST}/quadlets/demo-app.container"
 
 # A Quadlet installed on its own goes through podman quadlet rm...
 lpod glance files remove glance.container --json
@@ -1389,52 +1333,48 @@ holds "a refused set changed demo-backup.timer" cmp -s "$BACKUP_TIMER" "${WORK}/
 calls_like "^systemctl --user (daemon-reload|enable|restart|disable)" 0
 calls_like "^systemd-analyze calendar -- -h" 0
 
-test_case "APP timers lists only the application's own timers, in one call to systemctl in Go"
+test_case "APP timers lists only the application's own timers, in one call to systemctl"
 printf '%s\n' '# lpod-timer: {"app": "demo-x", "name": "other", "container": "demo-x", "service": "demo-x.service", "on_calendar": ["daily"]}' \
     > "${XDG_CONFIG_HOME}/systemd/user/demo-x-other.timer"
 printf '[Timer]\nOnCalendar=daily\n' > "${XDG_CONFIG_HOME}/systemd/user/demo-nightly.timer"
 lpod demo timers --json
 check '[.timers[].name] == ["backup"]'
 
-# The bash script asks systemctl twice for each timer, and prints an
-# on_calendar written as one string as it is...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    check '.timers[0].on_calendar == ["daily"]'
-    calls_like "^systemctl" 1
-    calls_like "^podman (ps|stats)" 0
-fi
+# lpod asks systemctl once for all the timers, and splits an on_calendar
+# written as one string...
+check '.timers[0].on_calendar == ["daily"]'
+calls_like "^systemctl" 1
+calls_like "^podman (ps|stats)" 0
 
-# Suspend is only lpod's in Go...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    SUSPEND_UNITS="${XDG_CONFIG_HOME}/systemd/user"
-    SUSPEND_STATE="${HOME}/.local/state/lpod/suspend/demo.json"
-    export VISITS="${WORK}/visits/demo.log"
-    SUSPEND="{\"containers\": [\"demo-valkey\"], \"after\": \"15min\", \"visits\": \"${VISITS}\"}"
+SUSPEND_UNITS="${XDG_CONFIG_HOME}/systemd/user"
+SUSPEND_STATE="${HOME}/.local/state/lpod/suspend/demo.json"
+export VISITS="${WORK}/visits/demo.log"
+SUSPEND="{\"containers\": [\"demo-valkey\"], \"after\": \"15min\", \"visits\": \"${VISITS}\"}"
 
-    test_case "APP suspend status says it's off until enable writes its units and starts its timer"
-    rm -rf "${HOME}/.local/state/lpod"
-    lpod demo suspend status --json
-    check '.suspend == {"enabled": false, "containers": [], "after": null, "idle_command": null, "visits": null, "paused": [], "paused_at": null, "last": null}'
-    lpod demo suspend enable --stdin --json <<< "$SUSPEND" && check '.ok'
-    calls "systemctl --user daemon-reload" 1
-    calls_like "^systemctl --user enable --now (-- )?demo-suspend.timer$" 1
+test_case "APP suspend status says it's off until enable writes its units and starts its timer"
+rm -rf "${HOME}/.local/state/lpod"
+lpod demo suspend status --json
+check '.suspend == {"enabled": false, "containers": [], "after": null, "idle_command": null, "visits": null, "paused": [], "paused_at": null, "last": null}'
+lpod demo suspend enable --stdin --json <<< "$SUSPEND" && check '.ok'
+calls "systemctl --user daemon-reload" 1
+calls_like "^systemctl --user enable --now (-- )?demo-suspend.timer$" 1
 
-    for UNIT in demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path; do
-        holds "${UNIT} wasn't written" test -f "${SUSPEND_UNITS}/${UNIT}"
-    done
+for UNIT in demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path; do
+    holds "${UNIT} wasn't written" test -f "${SUSPEND_UNITS}/${UNIT}"
+done
 
-    holds "demo-suspend.service doesn't run tick" grep -qx "ExecStart=\"${LPOD}\" demo suspend tick --json" "${SUSPEND_UNITS}/demo-suspend.service"
-    holds "demo-suspend.path doesn't watch the visits" grep -qx "PathModified=${VISITS}" "${SUSPEND_UNITS}/demo-suspend.path"
-    lpod demo suspend status --json
-    # shellcheck disable=SC2016 # $ENV is jq's...
-    check '.suspend | .enabled and .containers == ["demo-valkey"] and .after == "15min" and .visits == $ENV.VISITS and .paused == [] and .last == null'
-    keeps_contract suspend-status '.suspend'
+holds "demo-suspend.service doesn't run tick" grep -qx "ExecStart=\"${LPOD}\" demo suspend tick --json" "${SUSPEND_UNITS}/demo-suspend.service"
+holds "demo-suspend.path doesn't watch the visits" grep -qx "PathModified=${VISITS}" "${SUSPEND_UNITS}/demo-suspend.path"
+lpod demo suspend status --json
+# shellcheck disable=SC2016 # $ENV is jq's...
+check '.suspend | .enabled and .containers == ["demo-valkey"] and .after == "15min" and .visits == $ENV.VISITS and .paused == [] and .last == null'
+keeps_contract suspend-status '.suspend'
 
-    test_case "APP suspend enable refuses settings it can't use, and while on-demand is on"
-    while IFS= read -r SETTINGS; do
-        lpod_status demo suspend enable --stdin --json <<< "$SETTINGS"
-        exited_with 1
-    done <<'CASES'
+test_case "APP suspend enable refuses settings it can't use, and while on-demand is on"
+while IFS= read -r SETTINGS; do
+    lpod_status demo suspend enable --stdin --json <<< "$SETTINGS"
+    exited_with 1
+done <<'CASES'
 nonsense
 {"containers": ["demo-app"], "after": "15min", "visits": "/tmp/demo.log"}
 {"containers": ["glance"], "after": "15min", "visits": "/tmp/demo.log"}
@@ -1444,91 +1384,90 @@ nonsense
 {"containers": ["demo-valkey"], "after": "15min", "idle_command": {"container": "glance", "command": "true"}, "visits": "/tmp/demo.log"}
 CASES
 
-    lpod_status demo suspend enable --json <<< "$SUSPEND"
-    exited_with 1
-    said "with --stdin"
-    calls_like "^systemctl" 0
+lpod_status demo suspend enable --json <<< "$SUSPEND"
+exited_with 1
+said "with --stdin"
+calls_like "^systemctl" 0
 
-    test_case "APP suspend enable takes the application off on-demand first, which suspend replaces"
-    printf '# lpod-ondemand: {"port": 8000, "workers": ["demo-valkey"], "schedule": {"container": "demo-valkey", "at": ["01:00"], "environment": {}}}\n[Socket]\nListenStream=8000\n' > "${SUSPEND_UNITS}/demo-ondemand.socket"
-    for UNIT in demo-ondemand.service demo-idle.timer demo-idle.service demo-valkey.timer; do
-        printf '[Unit]\n' > "${SUSPEND_UNITS}/${UNIT}"
-    done
-    mkdir -p "${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
-    printf '[Unit]\nStopWhenUnneeded=yes\n' > "${LPOD_TEST_HOST}/quadlets/demo-app.container.d/lpod-ondemand.conf"
-    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
-    check '. == {"contract": 1, "ok": true}'
-    for UNIT in demo-ondemand.socket demo-ondemand.service demo-idle.timer demo-idle.service demo-valkey.timer; do
-        holds "${UNIT} is still there" test ! -e "${SUSPEND_UNITS}/${UNIT}"
-    done
-    holds "on-demand's drop-in is still there" test ! -e "${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
-    holds "suspend's timer wasn't written" test -e "${SUSPEND_UNITS}/demo-suspend.timer"
-    calls_like "^systemctl --user disable --now (-- )?demo-ondemand.socket$" 1
-    calls_like "^systemctl --user --no-block restart (-- )?demo-app.service$" 1
-    calls_like "^systemctl --user --no-block start (-- )?demo-valkey.service$" 1
+test_case "APP suspend enable takes the application off on-demand first, which suspend replaces"
+printf '# lpod-ondemand: {"port": 8000, "workers": ["demo-valkey"], "schedule": {"container": "demo-valkey", "at": ["01:00"], "environment": {}}}\n[Socket]\nListenStream=8000\n' > "${SUSPEND_UNITS}/demo-ondemand.socket"
+for UNIT in demo-ondemand.service demo-idle.timer demo-idle.service demo-valkey.timer; do
+    printf '[Unit]\n' > "${SUSPEND_UNITS}/${UNIT}"
+done
+mkdir -p "${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
+printf '[Unit]\nStopWhenUnneeded=yes\n' > "${LPOD_TEST_HOST}/quadlets/demo-app.container.d/lpod-ondemand.conf"
+lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+check '. == {"contract": 1, "ok": true}'
+for UNIT in demo-ondemand.socket demo-ondemand.service demo-idle.timer demo-idle.service demo-valkey.timer; do
+    holds "${UNIT} is still there" test ! -e "${SUSPEND_UNITS}/${UNIT}"
+done
+holds "on-demand's drop-in is still there" test ! -e "${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
+holds "suspend's timer wasn't written" test -e "${SUSPEND_UNITS}/demo-suspend.timer"
+calls_like "^systemctl --user disable --now (-- )?demo-ondemand.socket$" 1
+calls_like "^systemctl --user --no-block restart (-- )?demo-app.service$" 1
+calls_like "^systemctl --user --no-block start (-- )?demo-valkey.service$" 1
 
-    test_case "APP suspend tick pauses the containers once it's quiet, and wake starts them again"
-    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
-    forget_calls
-    lpod demo suspend tick --json && check '.action == "pause" and .containers == ["demo-valkey"]'
-    calls_like "^systemctl --user stop (-- )?demo-valkey.service$" 1
-    calls_like "^systemctl --user --no-block start (-- )?demo-suspend.path$" 1
-    holds "the state isn't only the owner's" test "$(stat -c %a "$SUSPEND_STATE")" == 600
-    lpod demo suspend status --json
-    check '.suspend | .paused == ["demo-valkey"] and .paused_at != null and .last.action == "pause"'
-    lpod demo suspend tick --json && check '.action == "keep" and .reason == "still quiet"'
-    calls_like "^systemctl --user stop" 1
-    forget_calls
-    lpod demo suspend wake --json && check '.action == "wake" and .containers == ["demo-valkey"]'
-    calls_like "^systemctl --user --no-block stop (-- )?demo-suspend.path$" 1
-    calls_like "^systemctl --user start (-- )?demo-valkey.service$" 1
-    lpod demo suspend status --json
-    check '.suspend | .paused == [] and .paused_at == null and .last.action == "wake"'
+test_case "APP suspend tick pauses the containers once it's quiet, and wake starts them again"
+lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+forget_calls
+lpod demo suspend tick --json && check '.action == "pause" and .containers == ["demo-valkey"]'
+calls_like "^systemctl --user stop (-- )?demo-valkey.service$" 1
+calls_like "^systemctl --user --no-block start (-- )?demo-suspend.path$" 1
+holds "the state isn't only the owner's" test "$(stat -c %a "$SUSPEND_STATE")" == 600
+lpod demo suspend status --json
+check '.suspend | .paused == ["demo-valkey"] and .paused_at != null and .last.action == "pause"'
+lpod demo suspend tick --json && check '.action == "keep" and .reason == "still quiet"'
+calls_like "^systemctl --user stop" 1
+forget_calls
+lpod demo suspend wake --json && check '.action == "wake" and .containers == ["demo-valkey"]'
+calls_like "^systemctl --user --no-block stop (-- )?demo-suspend.path$" 1
+calls_like "^systemctl --user start (-- )?demo-valkey.service$" 1
+lpod demo suspend status --json
+check '.suspend | .paused == [] and .paused_at == null and .last.action == "wake"'
 
-    test_case "APP suspend tick keeps what runs while there were visits"
-    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
-    mkdir -p "${WORK}/visits" && : > "$VISITS"
-    forget_calls
-    lpod demo suspend tick --json && check '.action == "keep"'
-    calls_like "^systemctl --user (--no-block )?(stop|start)" 0
-    rm -f "$VISITS"
+test_case "APP suspend tick keeps what runs while there were visits"
+lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+mkdir -p "${WORK}/visits" && : > "$VISITS"
+forget_calls
+lpod demo suspend tick --json && check '.action == "keep"'
+calls_like "^systemctl --user (--no-block )?(stop|start)" 0
+rm -f "$VISITS"
 
-    test_case "APP down forgets what suspend paused, so a visit doesn't start it"
-    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
-    lpod demo suspend tick --json
-    forget_calls
-    lpod demo down --json && check '.ok'
-    calls_like "^systemctl --user stop (-- )?demo-app.service demo-valkey.service demo-suspend.path$" 1
-    holds "the state is still there" test ! -e "$SUSPEND_STATE"
-    lpod demo suspend wake --json && check '.action == "keep"'
-    calls_like "^systemctl --user start" 0
+test_case "APP down forgets what suspend paused, so a visit doesn't start it"
+lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+lpod demo suspend tick --json
+forget_calls
+lpod demo down --json && check '.ok'
+calls_like "^systemctl --user stop (-- )?demo-app.service demo-valkey.service demo-suspend.path$" 1
+holds "the state is still there" test ! -e "$SUSPEND_STATE"
+lpod demo suspend wake --json && check '.action == "keep"'
+calls_like "^systemctl --user start" 0
 
-    test_case "APP suspend disable starts what it paused, and removes its units and state"
-    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
-    lpod demo suspend tick --json
-    forget_calls
-    lpod demo suspend disable --json && check '.ok'
-    calls_like "^systemctl --user start (-- )?demo-valkey.service$" 1
-    calls_like "^systemctl --user disable --now (-- )?demo-suspend.timer demo-suspend.path$" 1
+test_case "APP suspend disable starts what it paused, and removes its units and state"
+lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+lpod demo suspend tick --json
+forget_calls
+lpod demo suspend disable --json && check '.ok'
+calls_like "^systemctl --user start (-- )?demo-valkey.service$" 1
+calls_like "^systemctl --user disable --now (-- )?demo-suspend.timer demo-suspend.path$" 1
 
-    for UNIT in demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path; do
-        holds "${UNIT} is still there" test ! -e "${SUSPEND_UNITS}/${UNIT}"
-    done
+for UNIT in demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path; do
+    holds "${UNIT} is still there" test ! -e "${SUSPEND_UNITS}/${UNIT}"
+done
 
-    holds "the state is still there" test ! -e "$SUSPEND_STATE"
-    lpod demo suspend status --json
-    check '.suspend.enabled == false'
+holds "the state is still there" test ! -e "$SUSPEND_STATE"
+lpod demo suspend status --json
+check '.suspend.enabled == false'
 
-    test_case "APP remove removes suspend's units and state, without starting what it paused"
-    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
-    lpod demo suspend tick --json
-    forget_calls
-    lpod demo remove --json && check '.ok'
-    calls_like "^systemctl --user disable --now (-- )?demo-suspend.timer demo-suspend.path$" 1
-    calls_like "^systemctl --user start" 0
-    holds "demo-suspend.timer is still there" test ! -e "${SUSPEND_UNITS}/demo-suspend.timer"
-    holds "the state is still there" test ! -e "$SUSPEND_STATE"
-fi
+test_case "APP remove removes suspend's units and state, without starting what it paused"
+lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+lpod demo suspend tick --json
+forget_calls
+lpod demo remove --json && check '.ok'
+calls_like "^systemctl --user disable --now (-- )?demo-suspend.timer demo-suspend.path$" 1
+calls_like "^systemctl --user start" 0
+holds "demo-suspend.timer is still there" test ! -e "${SUSPEND_UNITS}/demo-suspend.timer"
+holds "the state is still there" test ! -e "$SUSPEND_STATE"
 
 test_case "APP logs reads the journal of the application's containers"
 lpod demo logs --json
@@ -1545,17 +1484,15 @@ lpod_status ghost logs --json
 exited_with 1
 said "No application or Quadlet named ghost is installed."
 
-# The bash script passes any --since on to journalctl, and has no --since
-# boot...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    forget_calls
-    lpod_status demo logs --since --help --json
-    exited_with 1
-    calls_like "^journalctl" 0
-    lpod demo logs --since boot --json
-    calls_like "^journalctl .*--lines=100 --boot " 1
-    calls_like "^podman (ps|stats)" 0
-fi
+# lpod checks --since before passing it on to journalctl, and takes
+# --since boot...
+forget_calls
+lpod_status demo logs --since --help --json
+exited_with 1
+calls_like "^journalctl" 0
+lpod demo logs --since boot --json
+calls_like "^journalctl .*--lines=100 --boot " 1
+calls_like "^podman (ps|stats)" 0
 
 test_case "APP routes lists the stored routes, with where each one goes"
 lpod demo routes --json
@@ -1588,9 +1525,7 @@ mv "${SITES}/demo.Caddyfile" "${SITES}/demo.caddy"
 lpod demo routes --json
 check '(.routes | length) == 3'
 
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls_like "^(podman (ps|stats)|systemctl)" 0
-fi
+calls_like "^(podman (ps|stats)|systemctl)" 0
 
 test_case "APP files lists the Quadlets with their own .conf drop-ins"
 DROPINS="${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
@@ -1603,9 +1538,7 @@ check '[.files[].name] == ["demo-app.container", "demo-app.container.d/memory.co
 check '.files[1] | .path == "'"${DROPINS}/memory.conf"'" and .content == "[Container]\nMemory=1g\n"'
 keeps_contract app-files '.files[0]'
 
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls_like "^(podman (ps|stats)|systemctl)" 0
-fi
+calls_like "^(podman (ps|stats)|systemctl)" 0
 
 test_case "APP remove removes the application's Quadlets after its timers, and nothing else unless asked"
 lpod demo remove --json && check '.ok'
@@ -1635,15 +1568,13 @@ lpod demo remove --volumes --images --json && check '.ok'
 calls_like "^podman (volume|image) rm" 1
 calls "podman image rm -- ghcr.io/example/demo:4" 1
 
-# lpod in Go also keeps a volume another application mounts with Mount=
+# lpod also keeps a volume another application mounts with Mount=
 # type=volume, and removes one of its own mounted that way...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    printf '%s\n' '[Container]' 'Mount=type=volume,source=demo-logs,target=/logs' >> "${LPOD_TEST_HOST}/quadlets/demo-app.container"
-    forget_calls
-    lpod demo remove --volumes --json && check '.ok'
-    calls "podman volume rm -- demo-logs" 1
-    calls_like "^podman volume rm" 1
-fi
+printf '%s\n' '[Container]' 'Mount=type=volume,source=demo-logs,target=/logs' >> "${LPOD_TEST_HOST}/quadlets/demo-app.container"
+forget_calls
+lpod demo remove --volumes --json && check '.ok'
+calls "podman volume rm -- demo-logs" 1
+calls_like "^podman volume rm" 1
 
 # Installs "shop" for the on-demand tests: its main container, the database
 # it needs, a worker (as the container shop-worker) and a scheduler...
@@ -1700,15 +1631,13 @@ check '.ondemand | .enabled and (.listening | not)'
 lpod shop ondemand status --json
 check '.ondemand.awake'
 
-# The bash script reads the application with podman stats, and asks
-# systemctl once for each unit...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    forget_calls
-    lpod shop ondemand status --json
-    calls "systemctl --user show --property=Id,ActiveState --timestamp=unix -- shop.service shop-ondemand.socket" 1
-    calls_like "^systemctl" 1
-    calls_like "^podman (ps|stats)" 0
-fi
+# lpod reads the application without podman stats, and asks systemctl once
+# for all the units...
+forget_calls
+lpod shop ondemand status --json
+calls "systemctl --user show --property=Id,ActiveState --timestamp=unix -- shop.service shop-ondemand.socket" 1
+calls_like "^systemctl" 1
+calls_like "^podman (ps|stats)" 0
 
 test_case "APP ondemand enable without workers or a schedule, for a pod, on every address or one IPv6 address"
 add_quadlet media.pod media $'[Pod]\nPublishPort=9000:80' media-pod.service
@@ -1853,13 +1782,10 @@ calls "systemctl --user daemon-reload" 1
 
 test_case "secrets and secret print a table and a line without --json"
 
-# The bash script's table needs column, from util-linux, which lpod in Go
-# doesn't...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    lpod secrets
-    holds "lpod secrets didn't print the table: ${OUTPUT}" grep -qE '^SECRET +DRIVER +USED BY' <<< "$OUTPUT"
-    holds "lpod secrets didn't list backup-s3-key's driver" grep -qE '^backup-s3-key +pass' <<< "$OUTPUT"
-fi
+# The table doesn't need column, from util-linux...
+lpod secrets
+holds "lpod secrets didn't print the table: ${OUTPUT}" grep -qE '^SECRET +DRIVER +USED BY' <<< "$OUTPUT"
+holds "lpod secrets didn't list backup-s3-key's driver" grep -qE '^backup-s3-key +pass' <<< "$OUTPUT"
 
 lpod secret create db-password --stdin < <(printf 's3cret')
 holds "secret create said: ${OUTPUT}" test "$OUTPUT" == "Secret db-password created."
@@ -1889,13 +1815,9 @@ ORDER="$(grep -E '^systemctl --user stop |^podman volume export |^systemctl --us
 holds "demo wasn't stopped, exported and started again, in that order: ${ORDER}" test "$ORDER" == "stop export start"
 calls_like "^systemctl --user stop (-- )?demo-app.service demo-valkey.service$" 1
 
-# lpod in Go waits for the applications to start again, so a start that
-# fails is known, where the bash script only queues it...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls "systemctl --user start -- demo-app.service" 1
-else
-    calls "systemctl --user --no-block start demo-app.service" 1
-fi
+# lpod waits for the applications to start again, so a start that fails is
+# known...
+calls "systemctl --user start -- demo-app.service" 1
 
 touch "${LPOD_TEST_HOST}/export-fails"
 forget_calls
@@ -1950,15 +1872,12 @@ done
 holds "a refused settings set wrote the schedule" test ! -e "$SCHEDULE_DROPIN"
 calls_like "^(systemctl|loginctl)" 0
 
-# The bash script only restarts the timer for a new schedule together with
-# --auto-update on, so a schedule on its own waits for the next restart.
-# lpod in Go restarts a running timer...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    lpod settings set --schedule daily --json && check '.ok'
-    calls "systemctl --user try-restart -- podman-auto-update.timer" 1
-    lpod settings set --schedule daily --auto-update off --json && check '.ok'
-    calls_like "try-restart" 1
-fi
+# A new schedule on its own restarts a running timer, so it doesn't wait for
+# the next restart...
+lpod settings set --schedule daily --json && check '.ok'
+calls "systemctl --user try-restart -- podman-auto-update.timer" 1
+lpod settings set --schedule daily --auto-update off --json && check '.ok'
+calls_like "try-restart" 1
 
 test_case "a Secret= name in a Quadlet is refused before it becomes an argument"
 add_quadlet evil.container "" $'[Container]\nImage=docker.io/library/alpine:3\nSecret=--all,type=env,target=TOKEN'
@@ -1971,30 +1890,20 @@ test_case "a ServiceName= that starts with - never reaches systemctl as an optio
 add_quadlet evil.container "" $'[Container]\nImage=docker.io/library/alpine:3\n[Service]\nServiceName=--host=evil' "--host=evil.service"
 lpod apps --json
 
-# The bash script names the unit without its leading dashes. lpod in Go
-# names the unit Quadlet generates, and passes it after "--"...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    check 'first(.applications[] | select(.name == "evil")).unit == "--host=evil.service"'
-else
-    check 'first(.applications[] | select(.name == "evil")).unit == "evil.service"'
-fi
+# lpod names the unit Quadlet generates, leading dashes and all, and passes
+# it after "--"...
+check 'first(.applications[] | select(.name == "evil")).unit == "--host=evil.service"'
 
 lpod evil restart --json && check '.ok'
 
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    calls "systemctl --user restart -- --host=evil.service" 1
-else
-    calls "systemctl --user restart evil.service" 1
-fi
+calls "systemctl --user restart -- --host=evil.service" 1
 
 holds "--host=evil.service reached a command before --" test "$(sed 's/ -- .*//' "$LPOD_TEST_LOG" | grep -c -- '--host')" -eq 0
 
 # journalctl takes the unit as --unit=NAME, which can't be read as an
-# option, and the bash script reads the renamed unit's journal...
-if [ -n "${LPOD_UNDER_TEST:-}" ]; then
-    lpod evil logs --json
-    calls "journalctl --user --unit=--host=evil.service --lines=100 --output=json --no-pager" 1
-fi
+# option...
+lpod evil logs --json
+calls "journalctl --user --unit=--host=evil.service --lines=100 --output=json --no-pager" 1
 
 test_case "APP remove passes names after --, and only removes the plain ones no one else uses"
 add_quadlet evil-app.container evil "$(printf '%s\n' '[Container]' \

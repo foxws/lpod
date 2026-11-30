@@ -47,15 +47,9 @@ Full documentation: browse [`docs/`](docs)
 tests/run.sh
 ```
 
-Runs the `--json` commands against stand-ins for `podman`, `systemctl`, `journalctl` and `loginctl` (`tests/stubs`), which answer from the host in `tests/host`. It checks the output, the keys of the contract's fixtures (`tests/fixtures`) and how often lpod asks the host. It needs bash and jq.
+Builds lpod from the checkout, with the bash script next to it as `lpod.sh`, and runs its `--json` commands against stand-ins for `podman`, `systemctl`, `journalctl` and `loginctl` (`tests/stubs`), which answer from the host in `tests/host`. It checks the output, the keys of the contract's fixtures (`tests/fixtures`) and how often lpod asks the host. It needs Go, bash and jq. To test a build of your own, such as a release's, set `LPOD_UNDER_TEST` to it, with `lpod.sh` next to it.
 
-The Go code has its own tests, and the same `tests/run.sh` runs through the Go binary with `LPOD_UNDER_TEST`:
-
-```bash
-go test ./...
-go build -o /tmp/lpod/lpod ./cmd/lpod && cp bin/lpod /tmp/lpod/lpod.sh
-LPOD_UNDER_TEST=/tmp/lpod/lpod tests/run.sh
-```
+The Go code has its own tests too: `go test ./...`.
 
 The [devcontainer](.devcontainer) has Go, shellcheck, jq and gh.
 

@@ -4,7 +4,7 @@ lpod runs Podman Quadlet applications on a host. [Pods](https://github.com/foxws
 
 ## Layout
 
-- `bin/lpod`: the bash script, which still implements every command. The release workflow replaces `LPOD_VERSION`, and `LPOD_CONTRACT` is the version of the JSON contract.
+- `bin/lpod`: the bash script, which now only answers what the Go binary hands it: Pods' routes, proxy and on-demand commands until contract 2, `help`, and the developer commands. The release workflow replaces `LPOD_VERSION`, and `LPOD_CONTRACT` is the version of the JSON contract.
 - `cmd/lpod` and `internal/`: the Go rewrite. The binary hands every command it doesn't implement yet to the bash script, installed next to it as `lpod.sh` (`internal/handoff`).
 - `.devcontainer/`: a development container with Go, shellcheck, jq and gh.
 - `install.sh`: the installer, which `lpod self-update` also runs. It checks every download against the release's `SHA256SUMS`.
@@ -43,7 +43,7 @@ Follow the code around your change:
 lpod in Go is a rewrite from the ground up, not a translation of the bash script, following the plan in [#59](https://github.com/foxws/lpod/issues/59): rootless first, one command at a time, straight to `main`.
 
 - **Rewriting a command:** design it on its own merits, and fix what's wrong with the bash version (see "Found in phase 0" in #59) instead of carrying it over. The Go binary handles the command, and only then is the bash version removed.
-- **`tests/run.sh` is the reference:** it runs through the binary, and the Go version passes it. Where Go deliberately behaves differently, change the case (and the fixture, for a contract change) in the same PR, and say so under "Behavior changes, for the release notes". A case for what only Go gets right, while the bash version still ships, goes under `if [ -n "${LPOD_UNDER_TEST:-}" ]`.
+- **`tests/run.sh` is the reference:** it runs through the binary, and the Go version passes it. Where Go deliberately behaves differently, change the case (and the fixture, for a contract change) in the same PR, and say so under "Behavior changes, for the release notes". It builds the binary itself unless `LPOD_UNDER_TEST` names one, and the bash script isn't tested on its own.
 - **Dependencies:** prefer well-maintained modules over lpod's own logic, such as go-systemd and Podman's own packages. Build without cgo (`CGO_ENABLED=0`), so the binary stays static.
 - **Code copied from another project,** such as lerd, keeps that project's license notice at the top of the file, and is listed in `THIRD_PARTY_LICENSES.md` with the project, commit and license. A module added to `go.mod` is listed there too.
 - **Checks:** `gofmt`, `go vet`, golangci-lint (`.golangci.yml`), `govulncheck` and `go test -race ./...` all run in CI, next to shellcheck and `tests/run.sh`.
@@ -74,7 +74,7 @@ Pods passes values from users, Git repositories and Quadlet files to lpod. Treat
   - how often lpod asks the host (`calls`).
 - Add a case for every change in behaviour. A stand-in fails on a call it doesn't know ("unexpected call"), so extend it and `tests/host` when a command needs more.
 - The stand-ins aren't Podman or systemd. When a change hasn't run on a real host, rootless and rootful, say so in the PR.
-- Run `shellcheck bin/lpod install.sh tests/run.sh tests/stubs/*` and `tests/run.sh` before you push. For Go changes, also run `go test ./...`, and `tests/run.sh` through a build of the binary (`LPOD_UNDER_TEST`, see the README).
+- Run `shellcheck bin/lpod install.sh tests/run.sh tests/stubs/*`, `go test ./...` and `tests/run.sh` before you push.
 
 ## Commits, pull requests and releases
 
