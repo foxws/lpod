@@ -15,14 +15,15 @@ import (
 )
 
 // fakeHost is a user's unit and state directories, with the units systemd
-// says are active, and the containers Podman runs. Every systemctl and
-// podman call is recorded.
+// says are active, the units each unit needs (Requires=, BindsTo=, …), and
+// the containers Podman runs. Every systemctl and podman call is recorded.
 type fakeHost struct {
 	units, state string
 	active       map[string]bool
 	invocation   string
 	idleCode     int
 	idleOut      string
+	needs        map[string]map[string]string
 	calls        []string
 	now          time.Time
 }
@@ -66,7 +67,13 @@ func (h *fakeHost) machine() Machine {
 				state = "active"
 			}
 
-			fmt.Fprintf(&out, "Id=%s\nActiveState=%s\nInvocationID=%s\nActiveEnterTimestamp=@1795000000\n\n", unit, state, h.invocation)
+			fmt.Fprintf(&out, "Id=%s\nActiveState=%s\nInvocationID=%s\nActiveEnterTimestamp=@1795000000\n", unit, state, h.invocation)
+
+			for _, property := range needs {
+				fmt.Fprintf(&out, "%s=%s\n", property, h.needs[unit][property])
+			}
+
+			out.WriteString("\n")
 		}
 
 		return []byte(out.String()), nil
@@ -141,7 +148,7 @@ func TestEnableWritesTheUnitsAndStartsTheTimer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.called(t, "systemctl --user daemon-reload", "systemctl --user enable --now -- demo-suspend.timer")
+	h.called(t, "systemctl --user show --property=Id,Requires,Requisite,BindsTo,PartOf,StopPropagatedFrom --timestamp=unix -- demo-app.service", "systemctl --user daemon-reload", "systemctl --user enable --now -- demo-suspend.timer")
 
 	for _, unit := range allUnits("demo") {
 		if _, err := os.Stat(filepath.Join(h.units, unit)); err != nil {
@@ -187,6 +194,29 @@ func TestEnableRefusesWhatCheckRefuses(t *testing.T) {
 	}
 }
 
+func TestEnableRefusesWhatTheMainUnitNeeds(t *testing.T) {
+	h := newFakeHost(t)
+	// demo-app needs demo-horizon, which needs demo-vite in turn, and a
+	// mount that isn't the application's.
+	h.needs = map[string]map[string]string{
+		"demo-app.service":     {"Requires": "demo-horizon.service -.mount"},
+		"demo-horizon.service": {"BindsTo": "demo-vite.service"},
+	}
+
+	for _, container := range []string{"demo-horizon", "demo-vite"} {
+		settings := strings.ReplaceAll(`{"containers": ["CONTAINER"], "after": "15min", "visits": "VISITS"}`, "VISITS", h.visits())
+
+		err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(settings, "CONTAINER", container)))
+		if err == nil || !strings.HasPrefix(err.Error(), container+" is a container the application's main unit needs") {
+			t.Errorf("%s: got %v", container, err)
+		}
+	}
+
+	if _, err := os.Stat(filepath.Join(h.units, "demo-suspend.timer")); !os.IsNotExist(err) {
+		t.Error("suspend's timer was written")
+	}
+}
+
 func TestEnableTakesTheApplicationOffOnDemandFirst(t *testing.T) {
 	h := newFakeHost(t)
 	_ = os.WriteFile(filepath.Join(h.units, "demo-ondemand.socket"), nil, 0o644)
@@ -216,12 +246,50 @@ func TestTickPausesWhatRunsOnceItsQuiet(t *testing.T) {
 
 	h.called(t,
 		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-horizon.service demo-vite.service",
+		"systemctl --user show --property=Id,Requires,Requisite,BindsTo,PartOf,StopPropagatedFrom --timestamp=unix -- demo-app.service",
 		"systemctl --user stop -- demo-horizon.service",
 		"systemctl --user --no-block start -- demo-suspend.path",
 	)
 
 	state := h.saved(t)
 	if strings.Join(state.Paused, ",") != "demo-horizon" || state.PausedInvocation != "aaaa" || !state.PausedAt.Equal(h.now) {
+		t.Errorf("state %+v", state)
+	}
+}
+
+func TestEnableRefusesWhatTheMainUnitIsPartOf(t *testing.T) {
+	h := newFakeHost(t)
+	h.needs = map[string]map[string]string{"demo-app.service": {"PartOf": "demo-horizon.service"}, "demo-horizon.service": {"StopPropagatedFrom": "demo-vite.service"}}
+
+	for _, container := range []string{"demo-horizon", "demo-vite"} {
+		settings := strings.ReplaceAll(`{"containers": ["CONTAINER"], "after": "15min", "visits": "VISITS"}`, "VISITS", h.visits())
+
+		err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(settings, "CONTAINER", container)))
+		if err == nil || !strings.HasPrefix(err.Error(), container+" is a container the application's main unit needs") {
+			t.Errorf("%s: got %v", container, err)
+		}
+	}
+}
+
+// A container the main unit came to need after enable, such as with a new
+// Quadlet, keeps running, and so do the others.
+func TestTickKeepsWhatTheMainUnitNeedsNow(t *testing.T) {
+	h := newFakeHost(t)
+	h.enable(t, horizonAndVite)
+	h.needs = map[string]map[string]string{"demo-app.service": {"Requisite": "demo-vite.service"}}
+
+	decision, err := h.machine().Tick(context.Background(), demo, false)
+	if err != nil || decision.Action != Keep || len(decision.Containers) != 0 || !strings.HasPrefix(decision.Reason, "demo-vite can't pause") {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	for _, call := range h.calls {
+		if strings.Contains(call, " stop ") {
+			t.Errorf("stopped: %s", call)
+		}
+	}
+
+	if state := h.saved(t); len(state.Paused) != 0 {
 		t.Errorf("state %+v", state)
 	}
 }

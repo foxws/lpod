@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -113,12 +114,21 @@ func (m Machine) Enable(ctx context.Context, app Application, r io.Reader) error
 		return err
 	}
 
-	if settings.ID, err = NewID(); err != nil {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	required, err := m.required(ctx, app)
+	if err != nil {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	if err := settings.CheckRequired(required); err != nil {
+		return err
+	}
+
+	if settings.ID, err = NewID(); err != nil {
+		return err
+	}
 
 	// Suspend replaces on-demand (#102): an application that's on demand,
 	// such as from Pods 1.x, runs all the time again first...
@@ -288,6 +298,15 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 		idle, reason := m.idle(ctx, app, *settings.IdleCommand)
 		host.Idle, host.IdleReason = &idle, reason
 		decision = Decide(host)
+	}
+
+	// What the main unit needs can change after enable, such as with a new
+	// Quadlet, and settings from before lpod checked it can name one, so
+	// it's asked again before anything pauses...
+	if decision.Action == Pause {
+		if decision, err = m.keepWhatTheMainUnitNeeds(ctx, app, decision); err != nil {
+			return decision, err
+		}
 	}
 
 	decision.At = host.Now
@@ -518,4 +537,81 @@ func (m Machine) Status(app string) (contract.AppSuspend, error) {
 	}
 
 	return payload, nil
+}
+
+// needs are the properties of "systemctl show" that name the units a unit
+// needs: systemd stops it when one of them stops.
+var needs = []string{"Requires", "Requisite", "BindsTo", "PartOf", "StopPropagatedFrom"}
+
+// required returns the containers of the application app that its main unit
+// needs, by name without ".container": the ones it names in needs, such as
+// Requires= or BindsTo=, and the ones those need in turn. systemd stops a
+// unit when one it needs stops, so pausing any of them would stop the
+// application. systemd resolves the Quadlets' unit names and their drop-ins.
+// Only the application's containers are followed: a pod's, a network's or
+// a volume's unit doesn't need its containers.
+func (m Machine) required(ctx context.Context, app Application) ([]string, error) {
+	bases := make(map[string]string, len(app.Containers))
+	for base, unit := range app.Containers {
+		bases[unit] = base
+	}
+
+	var required []string
+
+	seen := map[string]bool{app.Main: true}
+
+	for next := []string{app.Main}; len(next) > 0; {
+		units, err := m.Systemd.Show(ctx, next, needs...)
+		if err != nil {
+			return nil, err
+		}
+
+		next = nil
+
+		for _, unit := range units {
+			for _, property := range needs {
+				for _, dependency := range strings.Fields(unit[property]) {
+					base, ok := bases[dependency]
+					if !ok || seen[dependency] {
+						continue
+					}
+
+					seen[dependency] = true
+					required = append(required, base)
+					next = append(next, dependency)
+				}
+			}
+		}
+	}
+
+	slices.Sort(required)
+
+	return required, nil
+}
+
+// keepWhatTheMainUnitNeeds turns decision, a pause, into a keep when it
+// would pause a container the application's main unit needs, with a reason
+// that says which, as status shows it.
+func (m Machine) keepWhatTheMainUnitNeeds(ctx context.Context, app Application, decision Decision) (Decision, error) {
+	required, err := m.required(ctx, app)
+	if err != nil {
+		return decision, err
+	}
+
+	var needed []string
+	for _, container := range decision.Containers {
+		if slices.Contains(required, container) {
+			needed = append(needed, container)
+		}
+	}
+
+	if len(needed) == 0 {
+		return decision, nil
+	}
+
+	return Decision{
+		Action:     Keep,
+		Containers: []string{},
+		Reason:     strings.Join(needed, ", ") + " can't pause, as the main unit needs it, so suspend needs enabling again without it",
+	}, nil
 }

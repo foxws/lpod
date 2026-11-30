@@ -105,6 +105,19 @@ func (s Settings) Check(containers []string, main string) error {
 	return nil
 }
 
+// CheckRequired refuses a container in required, which the application's
+// main unit needs (such as with Requires= or BindsTo=): systemd would stop
+// the application with it. Enable asks systemd for them once Check passed.
+func (s Settings) CheckRequired(required []string) error {
+	for _, container := range s.Containers {
+		if slices.Contains(required, container) {
+			return fmt.Errorf("%s is a container the application's main unit needs (such as with Requires= or BindsTo=), so pausing it would stop the application.", container) //nolint:staticcheck // printed as it is
+		}
+	}
+
+	return nil
+}
+
 // durationPart is one part of a time span, such as "15min" or "1 h".
 var durationPart = regexp.MustCompile(`^([0-9]+)\s*(s|sec|second|seconds|m|min|minute|minutes|h|hr|hour|hours|d|day|days)$`)
 

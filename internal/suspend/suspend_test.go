@@ -220,3 +220,15 @@ func TestCheck(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestCheckRequired(t *testing.T) {
+	s := Settings{Containers: []string{"shop-horizon", "shop-db"}}
+
+	if err := s.CheckRequired([]string{"shop-db"}); err == nil || !strings.HasPrefix(err.Error(), "shop-db is a container the application's main unit needs") {
+		t.Errorf("got %v", err)
+	}
+
+	if err := s.CheckRequired(nil); err != nil {
+		t.Error(err)
+	}
+}
