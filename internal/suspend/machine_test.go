@@ -219,12 +219,19 @@ func TestEnableRefusesWhatTheMainUnitNeeds(t *testing.T) {
 		"demo-horizon.service": {"BindsTo": "demo-vite.service"},
 	}
 
-	for _, container := range []string{"demo-horizon", "demo-vite"} {
-		settings := strings.ReplaceAll(`{"containers": ["CONTAINER"], "after": "15min", "visits": "VISITS"}`, "VISITS", h.visits())
+	// What needs a container is the unit that keeps running it was reached
+	// from: demo-vite paused alone stops demo-horizon, and paused with it,
+	// the main unit through demo-horizon...
+	for containers, want := range map[string]string{
+		`"demo-horizon"`:              "demo-horizon is a container the application's main unit needs",
+		`"demo-vite"`:                 "demo-vite is a container demo-horizon needs",
+		`"demo-vite", "demo-horizon"`: "demo-vite is a container the application's main unit needs",
+	} {
+		settings := strings.ReplaceAll(`{"containers": [CONTAINERS], "after": "15min", "visits": "VISITS"}`, "VISITS", h.visits())
 
-		err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(settings, "CONTAINER", container)))
-		if err == nil || !strings.HasPrefix(err.Error(), container+" is a container the application's main unit needs") {
-			t.Errorf("%s: got %v", container, err)
+		err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(settings, "CONTAINERS", containers)))
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: got %v", containers, err)
 		}
 	}
 
