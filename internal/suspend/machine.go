@@ -117,7 +117,7 @@ func (m Machine) Enable(ctx context.Context, app Application, r io.Reader) error
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	required, err := m.required(ctx, app)
+	required, err := m.required(ctx, app, settings.Containers)
 	if err != nil {
 		return err
 	}
@@ -300,11 +300,11 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 		decision = Decide(host)
 	}
 
-	// What the main unit needs can change after enable, such as with a new
-	// Quadlet, and settings from before lpod checked it can name one, so
-	// it's asked again before anything pauses...
+	// What the units that keep running need can change after enable, such
+	// as with a new Quadlet, and settings from before lpod checked it can
+	// name one, so it's asked again before anything pauses...
 	if decision.Action == Pause {
-		if decision, err = m.keepWhatTheMainUnitNeeds(ctx, app, decision); err != nil {
+		if decision, err = m.keepWhatOthersNeed(ctx, app, *settings, decision); err != nil {
 			return decision, err
 		}
 	}
@@ -319,12 +319,13 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 		return decision, state.Record(decision, host.Now, host.MainInvocation).Save(path)
 	}
 
-	// Pausing them can stop the main unit with them, through a dependency
-	// the check before doesn't see. Then they start again right away, and
-	// these settings never pause again, so the application isn't down
-	// until a visit, nor every time it's quiet...
-	stopped, err := m.stoppedTheMainUnit(ctx, app)
-	if err != nil || !stopped {
+	// Pausing them can stop a unit that keeps running with them, such as the
+	// main unit or a pod's server, through a dependency the check before
+	// doesn't see. Then it all starts again right away, and these settings
+	// never pause again, so the application isn't down until a visit, nor
+	// every time it's quiet...
+	stopped, err := m.stopped(ctx, host.Up)
+	if err != nil || len(stopped) == 0 {
 		if err == nil {
 			err = state.Record(decision, host.Now, host.MainInvocation).Save(path)
 		}
@@ -332,11 +333,20 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 		return decision, err
 	}
 
+	names := make([]string, 0, len(stopped))
+	for _, unit := range stopped {
+		if unit == app.Main {
+			names = append(names, "the application")
+		} else {
+			names = append(names, app.describe(unit))
+		}
+	}
+
 	paused := decision.Containers
 	decision = Decision{
 		Action:     Keep,
 		Containers: []string{},
-		Reason:     "pausing " + strings.Join(paused, ", ") + " stopped the application, so it started again, and suspend needs enabling again without the one it needs",
+		Reason:     "pausing " + strings.Join(paused, ", ") + " stopped " + strings.Join(names, ", ") + ", so it started again, and suspend needs enabling again without the one it needs",
 		At:         host.Now,
 	}
 
@@ -347,28 +357,39 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 		return decision, err
 	}
 
-	return decision, m.restart(ctx, app, paused)
+	return decision, m.restart(ctx, app, paused, stopped)
 }
 
-// stoppedTheMainUnit says whether the application app's main unit is down
-// after a pause: inactive, failed, or on its way there.
-func (m Machine) stoppedTheMainUnit(ctx context.Context, app Application) (bool, error) {
-	shown, err := m.Systemd.Show(ctx, []string{app.Main}, "ActiveState")
-	if err != nil {
-		return false, err
+// stopped returns the units of up, which ran before a pause, that are down
+// after it: inactive, failed, or on their way there.
+func (m Machine) stopped(ctx context.Context, up []string) ([]string, error) {
+	if len(up) == 0 {
+		return nil, nil
 	}
 
-	return !systemd.Active(shown, app.Main), nil
+	shown, err := m.Systemd.Show(ctx, up, "ActiveState")
+	if err != nil {
+		return nil, err
+	}
+
+	var stopped []string
+	for _, unit := range up {
+		if !systemd.Active(shown, unit) {
+			stopped = append(stopped, unit)
+		}
+	}
+
+	return stopped, nil
 }
 
-// restart starts the containers paused and the application app's main unit
-// again, after the pause stopped it.
-func (m Machine) restart(ctx context.Context, app Application, paused []string) error {
+// restart starts the containers paused again, then the units of the
+// application app that the pause stopped.
+func (m Machine) restart(ctx context.Context, app Application, paused, stopped []string) error {
 	if err := m.act(ctx, app, Decision{Action: Wake, Containers: paused}); err != nil {
 		return err
 	}
 
-	return m.Systemd.Act(ctx, "start", true, app.Main)
+	return m.Systemd.Act(ctx, "start", true, stopped...)
 }
 
 // lock waits until no other tick or wake of the application whose state is
@@ -401,9 +422,13 @@ func (m Machine) host(ctx context.Context, app Application, settings Settings, s
 		return Host{}, err
 	}
 
-	asked := []string{app.Main}
+	// Every unit of the application, so a pause can tell whether it stopped
+	// one that keeps running...
+	staying := app.staying(settings.Containers)
+	asked := slices.Clone(staying)
+
 	for _, base := range settings.Containers {
-		if unit := app.Containers[base]; unit != "" {
+		if unit := app.Containers[base]; unit != "" && !slices.Contains(asked, unit) {
 			asked = append(asked, unit)
 		}
 	}
@@ -431,6 +456,12 @@ func (m Machine) host(ctx context.Context, app Application, settings Settings, s
 	for _, base := range settings.Containers {
 		if systemd.Active(shown, app.Containers[base]) {
 			host.Running = append(host.Running, base)
+		}
+	}
+
+	for _, unit := range staying {
+		if systemd.Active(shown, unit) {
+			host.Up = append(host.Up, unit)
 		}
 	}
 
@@ -597,24 +628,66 @@ func (m Machine) Status(app string) (contract.AppSuspend, error) {
 // needs: systemd stops it when one of them stops.
 var needs = []string{"Requires", "Requisite", "BindsTo", "PartOf", "StopPropagatedFrom"}
 
-// required returns the containers of the application app that its main unit
-// needs, by name without ".container": the ones it names in needs, such as
-// Requires= or BindsTo=, and the ones those need in turn. systemd stops a
-// unit when one it needs stops, so pausing any of them would stop the
-// application. systemd resolves the Quadlets' unit names and their drop-ins.
-// Only the application's containers are followed: a pod's, a network's or
-// a volume's unit doesn't need its containers.
-func (m Machine) required(ctx context.Context, app Application) ([]string, error) {
+// staying returns the units of the application app that keep running while
+// the containers paused don't: its main unit first, then its other
+// containers, by unit name. For a pod's or a kube's application, the main
+// unit doesn't need its containers, but its server does need its database.
+func (app Application) staying(paused []string) []string {
+	units := []string{app.Main}
+
+	var others []string
+	for base, unit := range app.Containers {
+		if unit != app.Main && !slices.Contains(paused, base) {
+			others = append(others, unit)
+		}
+	}
+
+	slices.Sort(others)
+
+	return append(units, others...)
+}
+
+// describe names the unit of the application app for a message: "the
+// application's main unit", or a container by its name.
+func (app Application) describe(unit string) string {
+	if unit == app.Main {
+		return "the application's main unit"
+	}
+
+	for base, containerUnit := range app.Containers {
+		if containerUnit == unit {
+			return base
+		}
+	}
+
+	return unit
+}
+
+// required returns the containers in paused that a unit of the application
+// app that keeps running needs, by name without ".container", with what
+// needs each: the ones those units name in needs, such as Requires= or
+// BindsTo=, and the ones those need in turn. systemd stops a unit when one
+// it needs stops, so pausing any of them would stop that unit too, such as
+// a pod's server with its database. systemd resolves the Quadlets' unit
+// names and their drop-ins. Only the application's containers are
+// followed: a pod's, a network's or a volume's unit doesn't need its
+// containers.
+func (m Machine) required(ctx context.Context, app Application, paused []string) (map[string]string, error) {
 	bases := make(map[string]string, len(app.Containers))
 	for base, unit := range app.Containers {
 		bases[unit] = base
 	}
 
-	var required []string
+	required := map[string]string{}
+	staying := app.staying(paused)
 
-	seen := map[string]bool{app.Main: true}
+	// root is the unit that keeps running whose needs led to each unit...
+	root := make(map[string]string, len(staying))
+	for _, unit := range staying {
+		root[unit] = unit
+	}
 
-	for next := []string{app.Main}; len(next) > 0; {
+	for next := staying; len(next) > 0; {
 		units, err := m.Systemd.Show(ctx, next, needs...)
 		if err != nil {
 			return nil, err
@@ -626,36 +699,39 @@ func (m Machine) required(ctx context.Context, app Application) ([]string, error
 			for _, property := range needs {
 				for _, dependency := range strings.Fields(unit[property]) {
 					base, ok := bases[dependency]
-					if !ok || seen[dependency] {
+					if _, seen := root[dependency]; !ok || seen {
 						continue
 					}
 
-					seen[dependency] = true
-					required = append(required, base)
+					root[dependency] = root[unit["Id"]]
 					next = append(next, dependency)
+
+					if slices.Contains(paused, base) {
+						required[base] = app.describe(root[dependency])
+					}
 				}
 			}
 		}
 	}
 
-	slices.Sort(required)
-
 	return required, nil
 }
 
-// keepWhatTheMainUnitNeeds turns decision, a pause, into a keep when it
-// would pause a container the application's main unit needs, with a reason
-// that says which, as status shows it.
-func (m Machine) keepWhatTheMainUnitNeeds(ctx context.Context, app Application, decision Decision) (Decision, error) {
-	required, err := m.required(ctx, app)
+// keepWhatOthersNeed turns decision, a pause, into a keep when it would
+// pause a container that a unit of the application that keeps running
+// needs, with a reason that says which, as status shows it. All of the
+// settings' containers count as paused, as the ones that don't run already
+// are.
+func (m Machine) keepWhatOthersNeed(ctx context.Context, app Application, settings Settings, decision Decision) (Decision, error) {
+	required, err := m.required(ctx, app, settings.Containers)
 	if err != nil {
 		return decision, err
 	}
 
 	var needed []string
 	for _, container := range decision.Containers {
-		if slices.Contains(required, container) {
-			needed = append(needed, container)
+		if needer, ok := required[container]; ok {
+			needed = append(needed, container+" (which "+needer+" needs)")
 		}
 	}
 
@@ -666,6 +742,6 @@ func (m Machine) keepWhatTheMainUnitNeeds(ctx context.Context, app Application, 
 	return Decision{
 		Action:     Keep,
 		Containers: []string{},
-		Reason:     strings.Join(needed, ", ") + " can't pause, as the main unit needs it, so suspend needs enabling again without it",
+		Reason:     strings.Join(needed, ", ") + " can't pause, so suspend needs enabling again without it",
 	}, nil
 }

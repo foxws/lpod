@@ -224,8 +224,12 @@ func TestCheck(t *testing.T) {
 func TestCheckRequired(t *testing.T) {
 	s := Settings{Containers: []string{"shop-horizon", "shop-db"}}
 
-	if err := s.CheckRequired([]string{"shop-db"}); err == nil || !strings.HasPrefix(err.Error(), "shop-db is a container the application's main unit needs") {
+	if err := s.CheckRequired(map[string]string{"shop-db": "the application's main unit"}); err == nil || !strings.HasPrefix(err.Error(), "shop-db is a container the application's main unit needs") {
 		t.Errorf("got %v", err)
+	}
+
+	if err := s.CheckRequired(map[string]string{"shop-db": "shop-web"}); err == nil || !strings.HasPrefix(err.Error(), "shop-db is a container shop-web needs") {
+		t.Errorf("got %v for a pod's container", err)
 	}
 
 	if err := s.CheckRequired(nil); err != nil {

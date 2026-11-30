@@ -296,7 +296,7 @@ func TestTickKeepsWhatTheMainUnitNeedsNow(t *testing.T) {
 	h.needs = map[string]map[string]string{"demo-app.service": {"Requisite": "demo-vite.service"}}
 
 	decision, err := h.machine().Tick(context.Background(), demo, false)
-	if err != nil || decision.Action != Keep || len(decision.Containers) != 0 || !strings.HasPrefix(decision.Reason, "demo-vite can't pause") {
+	if err != nil || decision.Action != Keep || len(decision.Containers) != 0 || !strings.HasPrefix(decision.Reason, "demo-vite (which the application's main unit needs) can't pause") {
 		t.Fatalf("decision %+v, %v", decision, err)
 	}
 
@@ -499,5 +499,69 @@ func TestStatusSaysWhatItPausedAndWhy(t *testing.T) {
 
 	if strings.Join(status.Paused, ",") != "demo-horizon,demo-vite" || !status.PausedAt.Equal(h.now) || status.Last == nil || status.Last.Action != "pause" || !status.Last.At.Equal(h.now) {
 		t.Errorf("status %+v, last %+v", status, status.Last)
+	}
+}
+
+// photos is an application in a pod, as Immich is: the pod's service is its
+// main unit, which needs none of its containers, but its server needs its
+// database.
+var photos = Application{
+	Name:       "photos",
+	Main:       "photos-pod.service",
+	Containers: map[string]string{"photos-server": "photos-server.service", "photos-db": "photos-db.service", "photos-ml": "photos-ml.service"},
+}
+
+func (h *fakeHost) enablePhotos(container string) error {
+	settings := strings.ReplaceAll(`{"containers": ["CONTAINER"], "after": "15min", "visits": "VISITS"}`, "VISITS", h.visits())
+
+	return h.machine().Enable(context.Background(), photos, strings.NewReader(strings.ReplaceAll(settings, "CONTAINER", container)))
+}
+
+func TestEnableRefusesWhatAPodsServerNeeds(t *testing.T) {
+	h := newFakeHost(t)
+	h.needs = map[string]map[string]string{"photos-server.service": {"Requires": "photos-db.service"}}
+
+	if err := h.enablePhotos("photos-db"); err == nil || !strings.HasPrefix(err.Error(), "photos-db is a container photos-server needs") {
+		t.Errorf("got %v", err)
+	}
+
+	if err := h.enablePhotos("photos-ml"); err != nil {
+		t.Errorf("photos-ml: %v", err)
+	}
+}
+
+// A pause that stops a container that keeps running, such as a pod's
+// server, which the pod's service doesn't show, starts it all again.
+func TestTickStartsWhatThePauseStoppedInAPod(t *testing.T) {
+	h := newFakeHost(t)
+	h.active = map[string]bool{"photos-pod.service": true, "photos-server.service": true, "photos-db.service": true, "photos-ml.service": true}
+	h.stops = map[string][]string{"photos-ml.service": {"photos-server.service"}}
+
+	if err := h.enablePhotos("photos-ml"); err != nil {
+		t.Fatal(err)
+	}
+
+	h.calls = nil
+
+	decision, err := h.machine().Tick(context.Background(), photos, false)
+	if err != nil || decision.Action != Keep || !strings.HasPrefix(decision.Reason, "pausing photos-ml stopped photos-server") {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	h.called(t,
+		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- photos-pod.service photos-db.service photos-server.service photos-ml.service",
+		"systemctl --user show --property=Id,Requires,Requisite,BindsTo,PartOf,StopPropagatedFrom --timestamp=unix -- photos-pod.service photos-db.service photos-server.service",
+		"systemctl --user stop -- photos-ml.service",
+		"systemctl --user --no-block start -- photos-suspend.path",
+		"systemctl --user show --property=Id,ActiveState --timestamp=unix -- photos-pod.service photos-db.service photos-server.service",
+		"systemctl --user --no-block stop -- photos-suspend.path",
+		"systemctl --user start -- photos-ml.service",
+		"systemctl --user start -- photos-server.service",
+	)
+
+	for unit, active := range h.active {
+		if !active {
+			t.Errorf("%s isn't active", unit)
+		}
 	}
 }
