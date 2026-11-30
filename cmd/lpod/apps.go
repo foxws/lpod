@@ -43,6 +43,7 @@ var appActions = map[string][]string{
 	"remove":   nil,
 	"reload":   nil,
 	"suspend":  nil,
+	"mount":    nil,
 }
 
 // appSubcommands are the actions lpod answers in Go only with a
@@ -62,6 +63,7 @@ var subcommandsFirst = map[string][]string{
 	"files":   {"write", "remove"},
 	"secret":  {"add"},
 	"suspend": {"enable", "disable", "status", "tick", "wake"},
+	"mount":   {"read", "write", "rename", "remove"},
 }
 
 // listingNames are the listings an application may be named like, as in
@@ -197,7 +199,7 @@ func newApp() *cobra.Command {
 	}
 
 	status.Flags().Bool("json", false, "print it as JSON, which is the only way it prints it")
-	app.AddCommand(status, newAppFiles(), newAppLogs(), newAppTimers(), newAppRoutes(), newAppOnDemand(), newAppSecret(), newAppSuspend())
+	app.AddCommand(status, newAppFiles(), newAppLogs(), newAppTimers(), newAppRoutes(), newAppOnDemand(), newAppSecret(), newAppSuspend(), newAppMount())
 	app.AddCommand(newAppStart("up"), newAppStart("restart"), newAppDown(), newAppRedeploy(), newAppRemove(), newAppReload())
 
 	return app

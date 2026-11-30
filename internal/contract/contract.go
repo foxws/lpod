@@ -478,6 +478,29 @@ type AppFileWrite struct {
 	File     AppFile `json:"file"`
 }
 
+// AppMountRead is what "lpod APP mount read PATH --json" prints
+// (app-mount-read.json): the file at PATH in one of the container's bind
+// mounts, or null when there's none.
+type AppMountRead struct {
+	Contract int        `json:"contract"`
+	File     *MountFile `json:"file"`
+}
+
+// AppMountWrite is what "lpod APP mount write PATH --stdin --json" prints
+// (app-mount-write.json): the file it wrote.
+type AppMountWrite struct {
+	Contract int         `json:"contract"`
+	File     MountedFile `json:"file"`
+}
+
+// AppMountRemove is what "lpod APP mount remove PATH... --json" prints
+// (app-mount-remove.json): the paths it removed, as they were given, and
+// not the ones that were gone already.
+type AppMountRemove struct {
+	Contract int      `json:"contract"`
+	Removed  []string `json:"removed"`
+}
+
 // AppFilesRemove is what "lpod APP files remove NAME... --json" prints
 // (app-files-remove.json): the names it removed, as they were given.
 type AppFilesRemove struct {
@@ -720,6 +743,20 @@ type AppFiles struct {
 type AppFile struct {
 	Name    string `json:"name"`
 	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+// MountedFile is a file in a container's bind mount: its path inside the
+// container, and where it is on the host.
+type MountedFile struct {
+	Path string `json:"path"`
+	Host string `json:"host"`
+}
+
+// MountFile is a MountedFile with its content.
+type MountFile struct {
+	Path    string `json:"path"`
+	Host    string `json:"host"`
 	Content string `json:"content"`
 }
 

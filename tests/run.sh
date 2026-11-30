@@ -1144,6 +1144,81 @@ lpod_status demo files write demo-app.container.d/a.conf --stdin --force --json 
 exited_with 1
 said "Unknown option: --force"
 
+if [ -n "${LPOD_UNDER_TEST:-}" ]; then
+    # demo-app mounts a folder of the home directory at /etc/demo, through a
+    # drop-in, and a read-only one next to its Quadlet at /certs...
+    function mount_demo {
+        mkdir -p "$DROPINS" "${HOME}/demo-config" "${LPOD_TEST_HOST}/quadlets/demo-certs"
+        printf '[Container]\nVolume=%%h/demo-config:/etc/demo:rw,z\nVolume=./demo-certs:/certs:ro\n' > "${DROPINS}/mounts.conf"
+    }
+
+    test_case "APP mount write writes a file in a folder the main container bind-mounts, found through its Quadlet"
+    mount_demo
+    lpod demo mount write /etc/demo/sites/hello.conf --stdin --json < <(printf 'hello\n')
+    check ". == {\"contract\": 1, \"file\": {\"path\": \"/etc/demo/sites/hello.conf\", \"host\": \"${HOME}/demo-config/sites/hello.conf\"}}"
+    keeps_contract app-mount-write '.file'
+    holds "the file wasn't written on the host" test "$(cat "${HOME}/demo-config/sites/hello.conf")" == hello
+    holds "a temporary file was left behind" test -z "$(find "${HOME}/demo-config" -name '*.lpod-new')"
+    calls "systemctl --user daemon-reload" 0
+    calls_like "^podman (exec|start|run)" 0
+
+    test_case "APP mount read prints a file of a mount, or null without one"
+    mount_demo
+    printf 'old\n' > "${HOME}/demo-config/demo.conf"
+    printf 'cert\n' > "${LPOD_TEST_HOST}/quadlets/demo-certs/root.crt"
+    lpod demo mount read /etc/demo/demo.conf --json
+    check ". == {\"contract\": 1, \"file\": {\"path\": \"/etc/demo/demo.conf\", \"host\": \"${HOME}/demo-config/demo.conf\", \"content\": \"old\\n\"}}"
+    keeps_contract app-mount-read '.file'
+    lpod demo mount read /certs/root.crt --container demo-app --json
+    check '.file.content == "cert\n"'
+    lpod demo mount read /etc/demo/missing.conf --json
+    check '. == {"contract": 1, "file": null}'
+
+    test_case "APP mount rename moves a file within a mount, and remove removes files, skipping ones that are gone"
+    mount_demo
+    printf 'new\n' > "${HOME}/demo-config/.demo.conf.new"
+    printf 'old\n' > "${HOME}/demo-config/demo.conf"
+    lpod demo mount rename /etc/demo/.demo.conf.new /etc/demo/demo.conf --json
+    check '. == {"contract": 1, "ok": true}'
+    holds "the file wasn't replaced" test "$(cat "${HOME}/demo-config/demo.conf")" == new
+    lpod demo mount remove /etc/demo/demo.conf /etc/demo/gone.conf --json
+    check '. == {"contract": 1, "removed": ["/etc/demo/demo.conf"]}'
+    keeps_contract app-mount-remove '.'
+    holds "the file is still there" test ! -e "${HOME}/demo-config/demo.conf"
+
+    test_case "APP mount refuses paths outside the mounts, through a symlink, or in a read-only mount, and changes nothing"
+    mount_demo
+    mkdir -p "${WORK}/elsewhere"
+    ln -sfn "${WORK}/elsewhere" "${HOME}/demo-config/linked"
+
+    for PATH_IN_CONTAINER in /etc/passwd /etc/demo /etc/demo/../passwd etc/demo/x /etc/demo/linked/x /certs/root.crt /data/x; do
+        lpod_status demo mount write "$PATH_IN_CONTAINER" --stdin --json < <(printf 'x')
+        exited_with 1
+    done
+
+    lpod_status demo mount write /certs/root.crt --stdin --json < <(printf 'x')
+    said "mounts /certs read-only, so lpod leaves it alone."
+    lpod_status demo mount write /etc/demo/linked/x --stdin --json < <(printf 'x')
+    said "goes through a symlink on the host, which lpod leaves alone."
+    lpod_status demo mount write /data/x --stdin --json < <(printf 'x')
+    said "isn't in a folder demo-app bind-mounts from the host."
+    holds "a file was written through a symlink" test -z "$(ls -A "${WORK}/elsewhere")"
+    lpod_status demo mount remove /etc/demo/x /etc/passwd --json
+    exited_with 1
+
+    test_case "APP mount takes another container of the application, and needs stdin to write"
+    mount_demo
+    lpod_status demo mount read /etc/demo/x --container demo-valkey --json
+    exited_with 1
+    said "isn't in a folder demo-valkey bind-mounts from the host."
+    lpod_status demo mount read /etc/demo/x --container glance --json
+    exited_with 1
+    said "glance isn't a container Quadlet of demo."
+    lpod_status demo mount write /etc/demo/x --json < <(printf 'x')
+    exited_with 1
+    said "Usage: lpod APP mount write PATH --stdin [--container NAME] --json"
+fi
+
 test_case "APP files remove removes Quadlets and drop-ins, and reloads systemd once"
 mkdir -p "$DROPINS"
 printf '[Container]\n' > "${DROPINS}/old.conf"

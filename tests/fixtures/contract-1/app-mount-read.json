@@ -1,0 +1,8 @@
+{
+    "contract": 1,
+    "file": {
+        "path": "/etc/caddy/Caddyfile",
+        "host": "/home/blue/.config/pods-proxy/Caddyfile",
+        "content": "# Written by Pods from the proxy settings of this host.\n{\n\tadmin unix//config/admin.sock|0600\n}\n\nimport sites/*.Caddyfile\n"
+    }
+}
