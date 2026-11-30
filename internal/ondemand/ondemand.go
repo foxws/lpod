@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/marker"
+	"github.com/foxws/lpod/internal/names"
 	"github.com/foxws/lpod/internal/systemd"
 )
 
@@ -141,4 +143,98 @@ func Status(ctx context.Context, client systemd.Client, dir, app, main string) (
 // connections on.
 func ProxyUnit(app string) string {
 	return app + "-ondemand.service"
+}
+
+// Remove takes the application app off on-demand, as suspend replaces it
+// (#102): it stops and removes its socket, the socket's proxy service, the
+// idle check and the scheduler's timer from the unit directory dir, and the
+// lpod-ondemand.conf drop-ins next to its Quadlets (quadlets, their paths),
+// then reloads systemd and restarts the main unit, which runs all the time
+// again, with its own ports, and starts the workers the idle check stopped.
+// A socket without settings counts too, so a half-removed on-demand goes as
+// well. It says whether there was anything to remove.
+func Remove(ctx context.Context, client systemd.Client, dir, app, main string, quadlets []string) (bool, error) {
+	if _, err := os.Stat(SocketPath(dir, app)); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	// Without readable settings, there's no scheduler timer to remove and no
+	// workers to start...
+	settings, _ := Read(dir, app)
+
+	units := []string{SocketUnit(app), ProxyUnit(app), app + "-idle.timer", app + "-idle.service"}
+	var workers []string
+
+	if settings != nil {
+		// The names come from a file on disk, so one that isn't a name, such
+		// as a path, is left alone...
+		if timer := scheduleTimer(dir, settings); timer != "" {
+			units = append(units, timer)
+		}
+
+		for _, worker := range settings.Workers {
+			if names.Valid(worker) == nil {
+				workers = append(workers, worker+".service")
+			}
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	// Units systemd doesn't know any more have nothing to stop...
+	_ = client.DisableNow(ctx, SocketUnit(app))
+	_ = client.Act(ctx, "stop", true, units...)
+
+	for _, unit := range units {
+		if err := os.Remove(filepath.Join(dir, unit)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return true, err
+		}
+	}
+
+	for _, quadlet := range quadlets {
+		dropins := quadlet + ".d"
+
+		if err := os.Remove(filepath.Join(dropins, "lpod-ondemand.conf")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return true, err
+		}
+
+		// The folder goes when that was its only drop-in...
+		_ = os.Remove(dropins)
+	}
+
+	if err := client.DaemonReload(ctx); err != nil {
+		return true, err
+	}
+
+	_ = client.ResetFailed(ctx, main)
+
+	// The main unit may still run with on-demand's ports, so it restarts, and
+	// the idle check may have stopped the workers, which nothing else starts...
+	if err := client.Act(ctx, "restart", false, main); err != nil {
+		return true, err
+	}
+
+	if len(workers) == 0 {
+		return true, nil
+	}
+
+	return true, client.Act(ctx, "start", false, workers...)
+}
+
+// scheduleTimer is the scheduler's timer on-demand wrote for settings in
+// the unit directory dir, or "" without one. A timer of the same name that
+// "lpod APP timers set" wrote isn't on-demand's, and stays.
+func scheduleTimer(dir string, settings *Settings) string {
+	if settings.Schedule == nil || names.Valid(settings.Schedule.Container) != nil {
+		return ""
+	}
+
+	timer := settings.Schedule.Container + ".timer"
+
+	if line, err := marker.Read(filepath.Join(dir, timer), "# lpod-timer: "); err == nil && line != "" {
+		return ""
+	}
+
+	return timer
 }

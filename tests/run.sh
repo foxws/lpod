@@ -1446,12 +1446,25 @@ CASES
     lpod_status demo suspend enable --json <<< "$SUSPEND"
     exited_with 1
     said "with --stdin"
-    : > "${SUSPEND_UNITS}/demo-ondemand.socket"
-    lpod_status demo suspend enable --stdin --json <<< "$SUSPEND"
-    exited_with 1
-    said "lpod demo ondemand disable --json"
-    holds "a unit was written" test ! -e "${SUSPEND_UNITS}/demo-suspend.timer"
     calls_like "^systemctl" 0
+
+    test_case "APP suspend enable takes the application off on-demand first, which suspend replaces"
+    printf '# lpod-ondemand: {"port": 8000, "workers": ["demo-valkey"], "schedule": {"container": "demo-valkey", "at": ["01:00"], "environment": {}}}\n[Socket]\nListenStream=8000\n' > "${SUSPEND_UNITS}/demo-ondemand.socket"
+    for UNIT in demo-ondemand.service demo-idle.timer demo-idle.service demo-valkey.timer; do
+        printf '[Unit]\n' > "${SUSPEND_UNITS}/${UNIT}"
+    done
+    mkdir -p "${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
+    printf '[Unit]\nStopWhenUnneeded=yes\n' > "${LPOD_TEST_HOST}/quadlets/demo-app.container.d/lpod-ondemand.conf"
+    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+    check '. == {"contract": 1, "ok": true}'
+    for UNIT in demo-ondemand.socket demo-ondemand.service demo-idle.timer demo-idle.service demo-valkey.timer; do
+        holds "${UNIT} is still there" test ! -e "${SUSPEND_UNITS}/${UNIT}"
+    done
+    holds "on-demand's drop-in is still there" test ! -e "${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
+    holds "suspend's timer wasn't written" test -e "${SUSPEND_UNITS}/demo-suspend.timer"
+    calls_like "^systemctl --user disable --now (-- )?demo-ondemand.socket$" 1
+    calls_like "^systemctl --user --no-block restart (-- )?demo-app.service$" 1
+    calls_like "^systemctl --user --no-block start (-- )?demo-valkey.service$" 1
 
     test_case "APP suspend tick pauses the containers once it's quiet, and wake starts them again"
     lpod demo suspend enable --stdin --json <<< "$SUSPEND"
