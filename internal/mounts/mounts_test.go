@@ -63,6 +63,17 @@ func TestExpand(t *testing.T) {
 		"trailing percent":  {value: "/app%"},
 	}
 
+	// A missing value leaves the mount out, rather than %t/app being /app...
+	for value, specifiers := range map[string]Specifiers{
+		"%t/app": {Home: "/home/blue", User: "blue"},
+		"%h/app": {RuntimeDir: "/run/user/1000", User: "blue"},
+		"/%u":    {Home: "/home/blue", RuntimeDir: "/run/user/1000"},
+	} {
+		if got, ok := expand(value, specifiers); ok {
+			t.Errorf("expand(%q) without its value = %q, want it refused", value, got)
+		}
+	}
+
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			got, ok := expand(test.value, testSpecifiers)

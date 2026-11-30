@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 )
 
@@ -121,7 +123,6 @@ func TestRefusedPaths(t *testing.T) {
 		"the mount itself":     {path: "/etc/caddy", want: "is the mount itself"},
 		"through a symlink":    {path: "/etc/caddy/linked/x", want: "goes through a symlink"},
 		"a symlink":            {path: "/etc/caddy/file-link", want: "goes through a symlink"},
-		"a read-only mount":    {path: "/certs/root.crt", want: "mounts /certs read-only"},
 		"a folder, not a file": {path: "/etc/caddy/folder", want: "isn't a file"},
 	}
 
@@ -139,15 +140,111 @@ func TestRefusedPaths(t *testing.T) {
 	}
 }
 
-func TestReadOnlyMountsCanBeRead(t *testing.T) {
+// TestReadOnlyMountsCanBeChanged: ro is the container's view, and the
+// safer way to give it config, so lpod writes, renames and removes there.
+func TestReadOnlyMountsCanBeChanged(t *testing.T) {
 	files, dir := newFiles(t)
 
-	if err := os.WriteFile(filepath.Join(dir, "certs", "root.crt"), []byte("cert"), 0o644); err != nil {
+	if _, err := files.Write("/certs/.root.crt.new", strings.NewReader("cert")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := files.Rename("/certs/.root.crt.new", "/certs/root.crt"); err != nil {
 		t.Fatal(err)
 	}
 
 	if file, err := files.Read("/certs/root.crt"); err != nil || file == nil || file.Content != "cert" {
 		t.Errorf("Read() = %+v, %v", file, err)
+	}
+
+	if removed, err := files.Remove([]string{"/certs/root.crt"}); err != nil || len(removed) != 1 {
+		t.Errorf("Remove() = %v, %v", removed, err)
+	}
+
+	if entries, _ := os.ReadDir(filepath.Join(dir, "certs")); len(entries) != 0 {
+		t.Errorf("left %d files", len(entries))
+	}
+}
+
+// TestASwappedSymlinkNeverLeadsOutside: the container swaps a folder of
+// its mount for a symlink to one outside it, again and again, while lpod
+// writes, renames, reads and removes in it. Nothing outside is touched.
+func TestASwappedSymlinkNeverLeadsOutside(t *testing.T) {
+	files, dir := newFiles(t)
+	outside := filepath.Join(dir, "outside")
+	sites := filepath.Join(dir, "config", "sites")
+
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stop atomic.Bool
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		for !stop.Load() {
+			_ = os.RemoveAll(sites)
+			_ = os.Mkdir(sites, 0o755)
+			_ = os.RemoveAll(sites)
+			_ = os.Symlink(outside, sites)
+		}
+	}()
+
+	for range 5000 {
+		_, _ = files.Write("/etc/caddy/sites/new", strings.NewReader("x"))
+		_ = files.Rename("/etc/caddy/sites/new", "/etc/caddy/sites/moved")
+		_, _ = files.Remove([]string{"/etc/caddy/sites/secret", "/etc/caddy/sites/moved"})
+
+		if file, _ := files.Read("/etc/caddy/sites/secret"); file != nil {
+			t.Fatalf("read %q from outside the mount", file.Content)
+		}
+	}
+
+	stop.Store(true)
+	<-done
+
+	if entries, _ := os.ReadDir(outside); len(entries) != 1 || entries[0].Name() != "secret" {
+		t.Errorf("the folder outside the mount changed: %v", entries)
+	}
+}
+
+func TestReadRefusesAFIFO(t *testing.T) {
+	files, dir := newFiles(t)
+
+	if err := syscall.Mkfifo(filepath.Join(dir, "config", "Caddyfile"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := files.Read("/etc/caddy/Caddyfile"); err == nil || !strings.Contains(err.Error(), "isn't a file") {
+		t.Errorf("Read() = %v, want a FIFO refused", err)
+	}
+}
+
+func TestWriteNeverKeepsWriteForOthers(t *testing.T) {
+	files, dir := newFiles(t)
+	host := filepath.Join(dir, "config", "Caddyfile")
+
+	if err := os.WriteFile(host, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Chmod(host, 0o666); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := files.Write("/etc/caddy/Caddyfile", strings.NewReader("new\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	if info, _ := os.Stat(host); info.Mode().Perm() != 0o644 {
+		t.Errorf("the mode = %v, want 0644", info.Mode().Perm())
 	}
 }
 

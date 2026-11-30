@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/user"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
@@ -163,17 +164,28 @@ func mountFiles(cmd *cobra.Command, app, container string) (mounts.Files, error)
 }
 
 // specifiers are what %h, %t, %u and %U stand for in the services lpod
-// runs: the user's, or root's as root.
+// runs: the user's, or root's as root. %t is where the user's systemd
+// keeps it (/run/user/UID) when XDG_RUNTIME_DIR isn't set, as over some
+// SSH sessions, and a value that's still missing leaves out the mounts
+// that use it.
 func specifiers() mounts.Specifiers {
+	uid := os.Getuid()
+
 	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
 	if rootful() {
 		runtimeDir = "/run"
+	} else if runtimeDir == "" {
+		runtimeDir = "/run/user/" + strconv.Itoa(uid)
 	}
 
-	name := os.Getenv("USER")
+	name, home := os.Getenv("USER"), os.Getenv("HOME")
 	if current, err := user.Current(); err == nil {
 		name = current.Username
+
+		if home == "" {
+			home = current.HomeDir
+		}
 	}
 
-	return mounts.Specifiers{Home: os.Getenv("HOME"), RuntimeDir: runtimeDir, User: name, UID: os.Getuid()}
+	return mounts.Specifiers{Home: home, RuntimeDir: runtimeDir, User: name, UID: uid}
 }

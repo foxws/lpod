@@ -1186,18 +1186,24 @@ if [ -n "${LPOD_UNDER_TEST:-}" ]; then
     keeps_contract app-mount-remove '.'
     holds "the file is still there" test ! -e "${HOME}/demo-config/demo.conf"
 
-    test_case "APP mount refuses paths outside the mounts, through a symlink, or in a read-only mount, and changes nothing"
+    test_case "APP mount writes in a read-only mount, which is only read-only for the container"
+    mount_demo
+    lpod demo mount write /certs/root.crt --stdin --json < <(printf 'cert\n')
+    check ". == {\"contract\": 1, \"file\": {\"path\": \"/certs/root.crt\", \"host\": \"${LPOD_TEST_HOST}/quadlets/demo-certs/root.crt\"}}"
+    holds "the file wasn't written on the host" test "$(cat "${LPOD_TEST_HOST}/quadlets/demo-certs/root.crt")" == cert
+    lpod demo mount remove /certs/root.crt --json
+    check '. == {"contract": 1, "removed": ["/certs/root.crt"]}'
+
+    test_case "APP mount refuses paths outside the mounts or through a symlink, and changes nothing"
     mount_demo
     mkdir -p "${WORK}/elsewhere"
     ln -sfn "${WORK}/elsewhere" "${HOME}/demo-config/linked"
 
-    for PATH_IN_CONTAINER in /etc/passwd /etc/demo /etc/demo/../passwd etc/demo/x /etc/demo/linked/x /certs/root.crt /data/x; do
+    for PATH_IN_CONTAINER in /etc/passwd /etc/demo /etc/demo/../passwd etc/demo/x /etc/demo/linked/x /data/x; do
         lpod_status demo mount write "$PATH_IN_CONTAINER" --stdin --json < <(printf 'x')
         exited_with 1
     done
 
-    lpod_status demo mount write /certs/root.crt --stdin --json < <(printf 'x')
-    said "mounts /certs read-only, so lpod leaves it alone."
     lpod_status demo mount write /etc/demo/linked/x --stdin --json < <(printf 'x')
     said "goes through a symlink on the host, which lpod leaves alone."
     lpod_status demo mount write /data/x --stdin --json < <(printf 'x')

@@ -20,7 +20,8 @@ type Bind struct {
 	Source string
 	// Destination is where the container sees it, absolute and clean.
 	Destination string
-	ReadOnly    bool
+	// ReadOnly is the container's view of it (ro): lpod still changes it.
+	ReadOnly bool
 }
 
 // Specifiers are what the systemd specifiers in a Volume= or Mount= source
@@ -161,7 +162,9 @@ func containerPath(destination string) (string, bool) {
 }
 
 // expand resolves the systemd specifiers in value, or says false for one
-// it doesn't know, whose folder lpod can't tell.
+// it doesn't know, or one whose value is missing, such as %t without
+// XDG_RUNTIME_DIR, whose folder lpod can't tell: an empty %t would turn
+// %t/app into /app.
 func expand(value string, specifiers Specifiers) (string, bool) {
 	var expanded strings.Builder
 
@@ -182,10 +185,22 @@ func expand(value string, specifiers Specifiers) (string, bool) {
 		case '%':
 			expanded.WriteByte('%')
 		case 'h':
+			if !strings.HasPrefix(specifiers.Home, "/") {
+				return "", false
+			}
+
 			expanded.WriteString(specifiers.Home)
 		case 't':
+			if !strings.HasPrefix(specifiers.RuntimeDir, "/") {
+				return "", false
+			}
+
 			expanded.WriteString(specifiers.RuntimeDir)
 		case 'u':
+			if specifiers.User == "" || strings.Contains(specifiers.User, "/") {
+				return "", false
+			}
+
 			expanded.WriteString(specifiers.User)
 		case 'U':
 			expanded.WriteString(strconv.Itoa(specifiers.UID))
