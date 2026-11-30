@@ -189,25 +189,26 @@ func TestCheck(t *testing.T) {
 		return Settings{Containers: []string{"shop-horizon", "shop-vite"}, After: "15min", IdleCommand: &IdleCommand{Container: "shop-horizon", Command: "php artisan podman:idle"}, Visits: "/home/blue/.local/share/pods-proxy/visits/shop.log"}
 	}
 
-	if err := good().Check(containers, "shop"); err != nil {
+	if err := good().Check(containers, "shop", []string{"shop-db"}); err != nil {
 		t.Fatal(err)
 	}
 
 	for want, change := range map[string]func(*Settings){
-		"containers names the containers that may pause": func(s *Settings) { s.Containers = nil },
-		"ghost isn't a container Quadlet":                func(s *Settings) { s.Containers = []string{"ghost"} },
-		"--all isn't a container Quadlet":                func(s *Settings) { s.Containers = []string{"--all"} },
-		"shop is the application's main container":       func(s *Settings) { s.Containers = []string{"shop"} },
-		"shop-vite is in containers twice":               func(s *Settings) { s.Containers = []string{"shop-vite", "shop-vite"} },
-		"after is a time span":                           func(s *Settings) { s.After = "soon" },
-		"ghost, the idle command's container":            func(s *Settings) { s.IdleCommand.Container = "ghost" },
-		"The idle command is one line":                   func(s *Settings) { s.IdleCommand.Command = "true\nrm -rf /" },
-		"visits is the absolute path":                    func(s *Settings) { s.Visits = "visits/shop.log" },
+		"containers names the containers that may pause":           func(s *Settings) { s.Containers = nil },
+		"ghost isn't a container Quadlet":                          func(s *Settings) { s.Containers = []string{"ghost"} },
+		"--all isn't a container Quadlet":                          func(s *Settings) { s.Containers = []string{"--all"} },
+		"shop is the application's main container":                 func(s *Settings) { s.Containers = []string{"shop"} },
+		"shop-db is a container the application's main unit needs": func(s *Settings) { s.Containers = []string{"shop-horizon", "shop-db"} },
+		"shop-vite is in containers twice":                         func(s *Settings) { s.Containers = []string{"shop-vite", "shop-vite"} },
+		"after is a time span":                                     func(s *Settings) { s.After = "soon" },
+		"ghost, the idle command's container":                      func(s *Settings) { s.IdleCommand.Container = "ghost" },
+		"The idle command is one line":                             func(s *Settings) { s.IdleCommand.Command = "true\nrm -rf /" },
+		"visits is the absolute path":                              func(s *Settings) { s.Visits = "visits/shop.log" },
 	} {
 		s := good()
 		change(&s)
 
-		if err := s.Check(containers, "shop"); err == nil || !strings.HasPrefix(err.Error(), want) {
+		if err := s.Check(containers, "shop", []string{"shop-db"}); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: got %v", want, err)
 		}
 	}
@@ -216,7 +217,7 @@ func TestCheck(t *testing.T) {
 	s := good()
 	s.IdleCommand = nil
 
-	if err := s.Check(containers, "shop"); err != nil {
+	if err := s.Check(containers, "shop", []string{"shop-db"}); err != nil {
 		t.Error(err)
 	}
 }

@@ -23,6 +23,8 @@ type fakeHost struct {
 	invocation   string
 	idleCode     int
 	idleOut      string
+	// requires are the units each unit Requires=, as systemctl show prints them.
+	requires     map[string]string
 	calls        []string
 	now          time.Time
 }
@@ -66,7 +68,7 @@ func (h *fakeHost) machine() Machine {
 				state = "active"
 			}
 
-			fmt.Fprintf(&out, "Id=%s\nActiveState=%s\nInvocationID=%s\nActiveEnterTimestamp=@1795000000\n\n", unit, state, h.invocation)
+			fmt.Fprintf(&out, "Id=%s\nActiveState=%s\nInvocationID=%s\nActiveEnterTimestamp=@1795000000\nRequires=%s\nBindsTo=\n\n", unit, state, h.invocation, h.requires[unit])
 		}
 
 		return []byte(out.String()), nil
@@ -141,7 +143,7 @@ func TestEnableWritesTheUnitsAndStartsTheTimer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.called(t, "systemctl --user daemon-reload", "systemctl --user enable --now -- demo-suspend.timer")
+	h.called(t, "systemctl --user show --property=Id,Requires,BindsTo --timestamp=unix -- demo-app.service", "systemctl --user daemon-reload", "systemctl --user enable --now -- demo-suspend.timer")
 
 	for _, unit := range allUnits("demo") {
 		if _, err := os.Stat(filepath.Join(h.units, unit)); err != nil {
@@ -182,8 +184,31 @@ func TestEnableRefusesWhatCheckRefuses(t *testing.T) {
 		}
 	}
 
-	if len(h.calls) > 0 {
-		t.Errorf("calls: %v", h.calls)
+	// Reading what the main unit needs changes nothing...
+	for _, call := range h.calls {
+		if !strings.HasPrefix(call, "systemctl --user show ") {
+			t.Errorf("call: %s", call)
+		}
+	}
+}
+
+func TestEnableRefusesWhatTheMainUnitNeeds(t *testing.T) {
+	h := newFakeHost(t)
+	// demo-app needs demo-horizon, which needs demo-vite in turn, and a
+	// mount that isn't the application's.
+	h.requires = map[string]string{"demo-app.service": "demo-horizon.service -.mount", "demo-horizon.service": "demo-vite.service"}
+
+	for _, container := range []string{"demo-horizon", "demo-vite"} {
+		settings := strings.ReplaceAll(`{"containers": ["CONTAINER"], "after": "15min", "visits": "VISITS"}`, "VISITS", h.visits())
+
+		err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(settings, "CONTAINER", container)))
+		if err == nil || !strings.HasPrefix(err.Error(), container+" is a container the application's main unit needs") {
+			t.Errorf("%s: got %v", container, err)
+		}
+	}
+
+	if _, err := os.Stat(filepath.Join(h.units, "demo-suspend.timer")); !os.IsNotExist(err) {
+		t.Error("suspend's timer was written")
 	}
 }
 

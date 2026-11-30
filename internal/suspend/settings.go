@@ -65,8 +65,9 @@ type IdleCommand struct {
 
 // Check checks the settings for an application whose container Quadlets
 // are containers, by name without ".container", and whose main unit's
-// container is main, which never pauses.
-func (s Settings) Check(containers []string, main string) error {
+// container is main, which never pauses. Nor do the containers in required,
+// which the main unit needs: stopping one would stop the application too.
+func (s Settings) Check(containers []string, main string, required []string) error {
 	if len(s.Containers) == 0 || len(s.Containers) > MaxContainers {
 		return fmt.Errorf("containers names the containers that may pause: from 1 to %d.", MaxContainers) //nolint:staticcheck // printed as it is
 	}
@@ -77,6 +78,8 @@ func (s Settings) Check(containers []string, main string) error {
 			return fmt.Errorf("%s isn't a container Quadlet of the application.", container) //nolint:staticcheck // printed as it is
 		case container == main:
 			return fmt.Errorf("%s is the application's main container, which keeps running.", container) //nolint:staticcheck // printed as it is
+		case slices.Contains(required, container):
+			return fmt.Errorf("%s is a container the application's main unit needs (Requires= or BindsTo=), so pausing it would stop the application.", container) //nolint:staticcheck // printed as it is
 		case slices.Contains(s.Containers[:i], container):
 			return fmt.Errorf("%s is in containers twice.", container) //nolint:staticcheck // printed as it is
 		}

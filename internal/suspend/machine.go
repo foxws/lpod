@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -109,7 +110,12 @@ func (m Machine) Enable(ctx context.Context, app Application, r io.Reader) error
 		bases = append(bases, base)
 	}
 
-	if err := settings.Check(bases, app.MainContainer); err != nil {
+	required, err := m.required(ctx, app)
+	if err != nil {
+		return err
+	}
+
+	if err := settings.Check(bases, app.MainContainer, required); err != nil {
 		return err
 	}
 
@@ -518,4 +524,46 @@ func (m Machine) Status(app string) (contract.AppSuspend, error) {
 	}
 
 	return payload, nil
+}
+
+// required returns the containers of the application app that its main unit
+// needs, by name without ".container": the ones it Requires= or BindsTo=, and
+// the ones those need in turn. systemd stops a unit when one it needs stops,
+// so pausing any of them would stop the application. systemd resolves the
+// Quadlets' unit names and their drop-ins.
+func (m Machine) required(ctx context.Context, app Application) ([]string, error) {
+	bases := make(map[string]string, len(app.Containers))
+	for base, unit := range app.Containers {
+		bases[unit] = base
+	}
+
+	var required []string
+
+	seen := map[string]bool{app.Main: true}
+
+	for next := []string{app.Main}; len(next) > 0; {
+		units, err := m.Systemd.Show(ctx, next, "Requires", "BindsTo")
+		if err != nil {
+			return nil, err
+		}
+
+		next = nil
+
+		for _, unit := range units {
+			for _, dependency := range strings.Fields(unit["Requires"] + " " + unit["BindsTo"]) {
+				base, ok := bases[dependency]
+				if !ok || seen[dependency] {
+					continue
+				}
+
+				seen[dependency] = true
+				required = append(required, base)
+				next = append(next, dependency)
+			}
+		}
+	}
+
+	slices.Sort(required)
+
+	return required, nil
 }
