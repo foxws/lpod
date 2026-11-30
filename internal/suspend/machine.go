@@ -17,6 +17,7 @@ import (
 	"github.com/foxws/lpod/internal/atomicfile"
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/marker"
+	"github.com/foxws/lpod/internal/ondemand"
 	"github.com/foxws/lpod/internal/podman"
 	"github.com/foxws/lpod/internal/systemd"
 )
@@ -38,6 +39,9 @@ type Application struct {
 	// pauses, or "" for a pod's or a kube's.
 	MainContainer string
 	Containers    map[string]string
+	// Quadlets are the paths of its Quadlets, whose drop-ins on-demand's
+	// removal looks at.
+	Quadlets []string
 }
 
 // Machine runs suspend on the host.
@@ -85,11 +89,6 @@ func (m Machine) Read(app string) (*Settings, error) {
 	return &settings, nil
 }
 
-// errOnDemand is the message for suspend while on-demand is on.
-func errOnDemand(app string) error {
-	return fmt.Errorf("%s is on demand. Turn that off first, with: lpod %s ondemand disable --json", app, app) //nolint:staticcheck // printed as it is
-}
-
 // Enable turns suspend on for the application app with the settings on r,
 // for "lpod APP suspend enable --stdin --json". It checks them, names them
 // with a new ID, writes the units and starts the timer. When suspend was on
@@ -114,16 +113,18 @@ func (m Machine) Enable(ctx context.Context, app Application, r io.Reader) error
 		return err
 	}
 
-	if _, err := os.Stat(filepath.Join(m.UnitDir, app.Name+"-ondemand.socket")); err == nil {
-		return errOnDemand(app.Name)
-	}
-
 	if settings.ID, err = NewID(); err != nil {
 		return err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	// Suspend replaces on-demand (#102): an application that's on demand,
+	// such as from Pods 1.x, runs all the time again first...
+	if _, err := ondemand.Remove(ctx, m.Systemd, m.UnitDir, app.Name, app.Main, app.Quadlets); err != nil {
+		return err
+	}
 
 	// What suspend paused before starts again, so new settings start from
 	// what the user has...

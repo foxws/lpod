@@ -41,6 +41,8 @@ func suspendApp(app applications.Resolved) suspend.Application {
 	seen := suspend.Application{Name: app.Name, Main: app.Main, Containers: map[string]string{}}
 
 	for _, quadlet := range app.Quadlets {
+		seen.Quadlets = append(seen.Quadlets, quadlet.Path)
+
 		base, ok := strings.CutSuffix(quadlet.Name, ".container")
 		if !ok {
 			continue

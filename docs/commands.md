@@ -231,7 +231,7 @@ The idle check needs the app's Quadlets to be installed as an application (`podm
 
 ## Suspend
 
-`lpod APP suspend enable` pauses an application's background containers, such as a queue worker, Horizon or Vite, when nobody has visited it for a while and there's no work left, and starts them again on the next visit. The application itself keeps running, so a visit never waits for it. It's only in lpod in Go, and replaces [on-demand](#on-demand), which an application can't have at the same time.
+`lpod APP suspend enable` pauses an application's background containers, such as a queue worker, Horizon or Vite, when nobody has visited it for a while and there's no work left, and starts them again on the next visit. The application itself keeps running, so a visit never waits for it. It's only in lpod in Go, and replaces [on-demand](#on-demand): `enable` takes an application that's on demand off it first (its socket, idle check, scheduler timer and `lpod-ondemand.conf` drop-ins), so it runs all the time, with its background containers pausing instead.
 
 ```bash
 echo '{"containers": ["hello-horizon", "hello-vite"], "after": "15min",

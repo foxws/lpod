@@ -187,13 +187,20 @@ func TestEnableRefusesWhatCheckRefuses(t *testing.T) {
 	}
 }
 
-func TestEnableRefusesWhileOnDemandIsOn(t *testing.T) {
+func TestEnableTakesTheApplicationOffOnDemandFirst(t *testing.T) {
 	h := newFakeHost(t)
 	_ = os.WriteFile(filepath.Join(h.units, "demo-ondemand.socket"), nil, 0o644)
 
-	err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(horizonAndVite, "VISITS", h.visits())))
-	if err == nil || !strings.Contains(err.Error(), "ondemand disable") {
+	if err := h.machine().Enable(context.Background(), demo, strings.NewReader(strings.ReplaceAll(horizonAndVite, "VISITS", h.visits()))); err != nil {
 		t.Fatalf("error: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(h.units, "demo-ondemand.socket")); !os.IsNotExist(err) {
+		t.Error("on-demand's socket is still there")
+	}
+
+	if _, err := os.Stat(filepath.Join(h.units, "demo-suspend.timer")); err != nil {
+		t.Error("suspend's timer wasn't written")
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -141,4 +142,58 @@ func Status(ctx context.Context, client systemd.Client, dir, app, main string) (
 // connections on.
 func ProxyUnit(app string) string {
 	return app + "-ondemand.service"
+}
+
+// Remove takes the application app off on-demand, as suspend replaces it
+// (#102): it stops and removes its socket, the socket's proxy service, the
+// idle check and the scheduler's timer from the unit directory dir, and the
+// lpod-ondemand.conf drop-ins next to its Quadlets (quadlets, their paths),
+// then reloads systemd and starts the main unit, which runs all the time
+// again. A socket without settings counts too, so a half-removed on-demand
+// goes as well. It says whether there was anything to remove.
+func Remove(ctx context.Context, client systemd.Client, dir, app, main string, quadlets []string) (bool, error) {
+	if _, err := os.Stat(SocketPath(dir, app)); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	// Without readable settings, there's only no scheduler timer to remove...
+	settings, _ := Read(dir, app)
+
+	units := []string{SocketUnit(app), ProxyUnit(app), app + "-idle.timer", app + "-idle.service"}
+
+	if settings != nil && settings.Schedule != nil && settings.Schedule.Container != "" {
+		units = append(units, settings.Schedule.Container+".timer")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	// Units systemd doesn't know any more have nothing to stop...
+	_ = client.DisableNow(ctx, SocketUnit(app))
+	_ = client.Act(ctx, "stop", true, units...)
+
+	for _, unit := range units {
+		if err := os.Remove(filepath.Join(dir, unit)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return true, err
+		}
+	}
+
+	for _, quadlet := range quadlets {
+		dropins := quadlet + ".d"
+
+		if err := os.Remove(filepath.Join(dropins, "lpod-ondemand.conf")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return true, err
+		}
+
+		// The folder goes when that was its only drop-in...
+		_ = os.Remove(dropins)
+	}
+
+	if err := client.DaemonReload(ctx); err != nil {
+		return true, err
+	}
+
+	_ = client.ResetFailed(ctx, main)
+
+	return true, client.Act(ctx, "start", false, main)
 }
