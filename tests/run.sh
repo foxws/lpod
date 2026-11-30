@@ -193,7 +193,7 @@ done
 test_case "version --json reads the versions of the host"
 lpod version --json
 check '.contract == 1 and .lpod == "dev" and .podman == "6.2.0" and .systemd == "258"'
-check '.scope == "rootless" and .user != "" and .hostname != ""'
+check '.scope == "rootless" and .user != "" and .hostname != "" and .home == env.HOME'
 keeps_contract version '.'
 calls "podman version --format {{.Client.Version}}" 1
 calls "systemctl --version" 1
