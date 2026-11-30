@@ -346,7 +346,7 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 	decision = Decision{
 		Action:     Keep,
 		Containers: []string{},
-		Reason:     "pausing " + strings.Join(paused, ", ") + " stopped " + strings.Join(names, ", ") + ", so it started again, and suspend needs enabling again without the one it needs",
+		Reason:     "pausing " + strings.Join(paused, ", ") + " stopped " + strings.Join(names, ", ") + ", so they started again, and suspend needs enabling again without the one it needs",
 		At:         host.Now,
 	}
 
@@ -703,7 +703,14 @@ func (m Machine) required(ctx context.Context, app Application, paused []string)
 						continue
 					}
 
-					root[dependency] = root[unit["Id"]]
+					// The unit was asked for by the name it has in root, which
+					// is the Id systemd shows for it, or else its own...
+					from, found := root[unit["Id"]]
+					if !found {
+						from = unit["Id"]
+					}
+
+					root[dependency] = from
 					next = append(next, dependency)
 
 					if slices.Contains(paused, base) {
