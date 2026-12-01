@@ -20,7 +20,7 @@ The installer:
 
 lpod runs on Linux on amd64 (x86_64) and arm64 (aarch64), as one static binary, `lpod`.
 
-The installer can still install an older release with `LPOD_VERSION`. v4.3.0 up to v4.4.0-rc.4 also install the bash script next to the binary as `lpod.sh`, which the binary hands the commands it doesn't implement to, and which needs [jq](https://jqlang.org). Releases before v4.3.0 have no binary, so `lpod` is the bash script on its own.
+The installer can still install an older release with `LPOD_VERSION`. v4.3.0 up to v4.4.0 also install the bash script next to the binary as `lpod.sh`, which the binary hands the commands it doesn't implement to, and which needs [jq](https://jqlang.org). Releases before v4.3.0 have no binary, so `lpod` is the bash script on its own.
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ lpod self-update v4.4.0-rc.1  # or a pre-release, to try what isn't released yet
 curl -fsSL https://github.com/foxws/lpod/releases/latest/download/install.sh | bash -s -- --uninstall
 ```
 
-This removes `lpod`, and what older releases left: the `lpod.sh` of v4.3.0 up to v4.4.0-rc.4, the `lpod-setup` of releases before v4, and the `lpod-idle@*.timer` idle checks of releases before v3 (disabled first). Your services, secrets and volumes stay as they are. Remove those first with `lpod uninstall APPLICATION` if you want them gone too.
+This removes `lpod`, and what older releases left: the `lpod.sh` of v4.3.0 up to v4.4.0, the `lpod-setup` of releases before v4, and the `lpod-idle@*.timer` idle checks of releases before v3 (disabled first). Your services, secrets and volumes stay as they are. Remove those first with `lpod uninstall APPLICATION` if you want them gone too.
 
 ## Installing by hand
 
