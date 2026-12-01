@@ -35,7 +35,7 @@ var appActions = map[string][]string{
 	"secret":   nil,
 	"logs":     nil,
 	"timers":   nil,
-	"routes":   {"set", "remove"},
+	"routes":   {"set"},
 	"up":       nil,
 	"down":     nil,
 	"restart":  nil,
@@ -46,12 +46,12 @@ var appActions = map[string][]string{
 	"mount":    nil,
 }
 
-// appSubcommands are the actions lpod answers in Go only with a
-// subcommand, which comes before APP in the hidden command, such as "lpod
+// appSubcommands are the actions lpod answers in Go only with one of their
+// subcommands, which comes before APP in the hidden command, such as "lpod
 // demo ondemand status --json" as "lpod _app ondemand status demo --json".
 // The action's other subcommands are the bash script's.
-var appSubcommands = map[string]string{
-	"ondemand": "status",
+var appSubcommands = map[string][]string{
+	"ondemand": {"status", "disable"},
 }
 
 // subcommandsFirst are the actions whose subcommands go first in the hidden
@@ -60,6 +60,7 @@ var appSubcommands = map[string]string{
 // set --stdin --json" runs as "lpod _app timers set --stdin --json -- demo".
 var subcommandsFirst = map[string][]string{
 	"timers":  {"set", "remove", "run"},
+	"routes":  {"remove"},
 	"files":   {"write", "remove"},
 	"secret":  {"add"},
 	"suspend": {"enable", "disable", "status", "tick", "wake"},
@@ -85,10 +86,10 @@ func asAppCommand(root *cobra.Command, args []string) ([]string, bool) {
 		return args, false
 	}
 
-	subcommand, withSubcommand := appSubcommands[args[1]]
+	only, withSubcommand := appSubcommands[args[1]]
 
 	switch subcommands, ok := appActions[args[1]]; {
-	case withSubcommand && (len(args) < 3 || args[2] != subcommand):
+	case withSubcommand && (len(args) < 3 || !slices.Contains(only, args[2])):
 		return args, false
 	case !withSubcommand && (!ok || (len(args) > 2 && slices.Contains(subcommands, args[2]))):
 		return args, false
@@ -511,6 +512,36 @@ func newAppRoutes() *cobra.Command {
 
 	command.Flags().Bool("json", false, "print them as JSON, which is the only way it prints them")
 
+	remove := &cobra.Command{
+		Use:   "remove APP --json",
+		Short: "Remove the routes lpod kept for an application, from before Pods kept them",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := resolve(cmd, args[0])
+			if err != nil {
+				return err
+			}
+
+			reload, err := routes.Remove(routes.SitesDir(os.Getenv("HOME")), quadlet.Dir(rootful(), os.Getenv), app.Name)
+			if err != nil {
+				return err
+			}
+
+			if reload {
+				_, systemdClient := clients()
+
+				if err := systemdClient.DaemonReload(cmd.Context()); err != nil {
+					return err
+				}
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	remove.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	command.AddCommand(remove)
+
 	return command
 }
 
@@ -540,7 +571,39 @@ func newAppOnDemand() *cobra.Command {
 	}
 
 	status.Flags().Bool("json", false, "print it as JSON, which is the only way it prints it")
-	command.AddCommand(status)
+
+	disable := &cobra.Command{
+		Use:   "disable APP --json",
+		Short: "Take an application off on-demand, so it runs all the time again",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := resolve(cmd, args[0])
+			if err != nil {
+				return err
+			}
+
+			_, systemdClient := clients()
+
+			paths := make([]string, 0, len(app.Quadlets))
+			for _, quadlet := range app.Quadlets {
+				paths = append(paths, quadlet.Path)
+			}
+
+			removed, err := ondemand.Remove(cmd.Context(), systemdClient, systemd.UnitDir(rootful(), os.Getenv), app.Name, app.Main, paths)
+			if err != nil {
+				return err
+			}
+
+			if !removed {
+				return fmt.Errorf("%s isn't on-demand.", app.Name) //nolint:staticcheck // printed as it is
+			}
+
+			return contract.Write(cmd.OutOrStdout(), contract.Done())
+		},
+	}
+
+	disable.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	command.AddCommand(status, disable)
 
 	return command
 }

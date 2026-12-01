@@ -1527,6 +1527,27 @@ check '(.routes | length) == 3'
 
 calls_like "^(podman (ps|stats)|systemctl)" 0
 
+test_case "APP routes remove removes the routes lpod kept, and reloads systemd only for the proxy's drop-in"
+SITES="${HOME}/.config/pods-proxy/sites"
+PROXY_DROPINS="${XDG_CONFIG_HOME}/containers/systemd/pods-proxy.container.d"
+mkdir -p "$SITES" "$PROXY_DROPINS"
+printf '# lpod-routes: []\n' > "${SITES}/demo.caddy"
+printf '# lpod-routes: []\n' > "${SITES}/demo.Caddyfile"
+printf '# lpod-routes: []\n' > "${SITES}/glance.Caddyfile"
+printf '[Container]\nNetwork=demo.network\n' > "${PROXY_DROPINS}/lpod-routes-demo.conf"
+lpod demo routes remove --json && check '.ok'
+holds "a site of demo is still there" test ! -e "${SITES}/demo.caddy" -a ! -e "${SITES}/demo.Caddyfile"
+holds "the drop-in is still there" test ! -e "${PROXY_DROPINS}/lpod-routes-demo.conf"
+holds "glance's site was removed" test -f "${SITES}/glance.Caddyfile"
+calls "systemctl --user daemon-reload" 1
+calls_like "^podman exec|restart" 0
+forget_calls
+lpod demo routes remove --json && check '.ok'
+calls_like "^systemctl" 0
+lpod_status ghost routes remove --json
+exited_with 1
+rm -rf "${HOME}/.config/pods-proxy"
+
 test_case "APP files lists the Quadlets with their own .conf drop-ins"
 DROPINS="${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
 mkdir -p "$DROPINS" "${LPOD_TEST_HOST}/quadlets/container.d"
@@ -1666,7 +1687,7 @@ done
 holds "the socket doesn't listen on 8081" grep -qx 'ListenStream=8081' "${UNIT_DIR}/shop-ondemand.socket"
 holds "the main drop-in doesn't publish 18081" grep -qx 'PublishPort=127.0.0.1:18081:8000' "${LPOD_TEST_HOST}/quadlets/shop.container.d/lpod-ondemand.conf"
 
-test_case "APP ondemand disable removes what enable wrote, and starts the app again"
+test_case "APP ondemand disable removes what enable wrote, and restarts the app and its workers"
 add_shop
 lpod shop ondemand enable "${SHOP_ONDEMAND[@]}" --json
 forget_calls
@@ -1677,9 +1698,10 @@ for FILE in shop-ondemand.socket shop-ondemand.service shop-idle.service shop-id
 done
 
 holds "a drop-in directory is still there" test ! -e "${LPOD_TEST_HOST}/quadlets/shop.container.d" -a ! -e "${LPOD_TEST_HOST}/quadlets/shop-cron.container.d"
-holds "the app wasn't reloaded, reset and started in that order" test "$(grep -E '^systemctl --user (daemon-reload|reset-failed|--no-block start)' "$LPOD_TEST_LOG")" == "systemctl --user daemon-reload
-systemctl --user reset-failed shop.service
-systemctl --user --no-block start shop.service"
+holds "the app wasn't reloaded, reset, restarted and its worker started in that order" test "$(grep -E '^systemctl --user (daemon-reload|reset-failed|--no-block (start|restart))' "$LPOD_TEST_LOG")" == "systemctl --user daemon-reload
+systemctl --user reset-failed -- shop.service
+systemctl --user --no-block restart -- shop.service
+systemctl --user --no-block start -- shop-queue.service"
 lpod_status shop ondemand disable --json
 exited_with 1
 said "shop isn't on-demand."

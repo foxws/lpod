@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -122,4 +123,32 @@ func Build(stored []Stored, settings *ondemand.Settings) []contract.AppRoute {
 	}
 
 	return routes
+}
+
+// DropIn is the proxy's drop-in that "lpod APP routes set" wrote for the
+// application app, in the Quadlet directory dir (quadlet.Dir), which joins
+// the proxy to the application's networks.
+func DropIn(dir, app string) string {
+	return filepath.Join(dir, "pods-proxy.container.d", "lpod-routes-"+app+".conf")
+}
+
+// Remove removes the routes lpod kept for the application app, for "lpod
+// APP routes remove": its site in the sites directory sites, in either
+// layout, and its drop-in of the proxy in the Quadlet directory quadlets.
+// Pods 2.0 delivers routes itself, and restarts or reloads the proxy, so
+// Remove doesn't. It says whether the drop-in was there, which systemd
+// then needs to reload.
+func Remove(sites, quadlets, app string) (bool, error) {
+	for _, name := range []string{app + ".caddy", app + ".Caddyfile"} {
+		if err := os.Remove(filepath.Join(sites, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+	}
+
+	err := os.Remove(DropIn(quadlets, app))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	return err == nil, err
 }
