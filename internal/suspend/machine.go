@@ -528,7 +528,18 @@ func (m Machine) idle(ctx context.Context, app Application, command IdleCommand)
 		return false, "the idle command didn't run: " + firstLine(stderr.String(), fmt.Sprint(err))
 	}
 
-	return code == 0, firstLine(stdout.String(), fmt.Sprintf("it exited with %d", code))
+	if code == 0 {
+		return true, firstLine(stdout.String(), "")
+	}
+
+	// A command that failed without saying why on stdout usually did on
+	// stderr, such as a user it couldn't switch to...
+	exited := fmt.Sprintf("it exited with %d", code)
+	if reason := firstLine(stderr.String(), ""); reason != "" {
+		exited += ": " + reason
+	}
+
+	return false, firstLine(stdout.String(), exited)
 }
 
 // firstLine is the first line of s, or otherwise when s has none.
