@@ -72,8 +72,61 @@ func (c Client) Act(ctx context.Context, action string, wait bool, units ...stri
 	args = append(append(args, action, "--"), units...)
 
 	_, err := c.Run(ctx, c.Systemctl[0], args...)
+	if err == nil || !strings.Contains(err.Error(), "A dependency job for") {
+		return err
+	}
 
-	return err
+	// systemd only says that a unit it needs failed, so the error names
+	// them, which saves a search through the journal...
+	failed := c.failedNeeds(ctx, units)
+	if len(failed) == 0 {
+		return err
+	}
+
+	return fmt.Errorf("%w The units it needs that failed: %s", err, strings.Join(failed, ", "))
+}
+
+// startNeeds are the properties of "systemctl show" that name the units a
+// unit needs to start: its start fails when one of theirs does.
+var startNeeds = []string{"Requires", "Requisite", "BindsTo"}
+
+// failedNeeds returns the units that units need to start, and those need in
+// turn, that failed, with their Result, such as "demo-build.service
+// (exit-code)". It looks three units deep at most, and returns none when
+// systemctl can't say.
+func (c Client) failedNeeds(ctx context.Context, units []string) []string {
+	var failed []string
+
+	seen := map[string]bool{}
+	for _, unit := range units {
+		seen[unit] = true
+	}
+
+	for depth, next := 0, units; depth < 3 && len(next) > 0; depth++ {
+		shown, err := c.Show(ctx, next, append([]string{"ActiveState", "Result"}, startNeeds...)...)
+		if err != nil {
+			return failed
+		}
+
+		next = nil
+
+		for _, unit := range shown {
+			if depth > 0 && unit["ActiveState"] == "failed" {
+				failed = append(failed, unit["Id"]+" ("+unit["Result"]+")")
+			}
+
+			for _, property := range startNeeds {
+				for _, need := range strings.Fields(unit[property]) {
+					if !seen[need] {
+						seen[need] = true
+						next = append(next, need)
+					}
+				}
+			}
+		}
+	}
+
+	return failed
 }
 
 // systemctl runs systemctl with args, in the Client's scope.
