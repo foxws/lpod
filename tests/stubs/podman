@@ -245,6 +245,8 @@ case "$*" in
     "secret create "*) cat > "$HOST/secret-value" ;;
     "cp "*) ;;
     "secret ls --quiet") jq -r '.[].ID' "$HOST/secrets.json" ;;
+    # A secret exists when LPOD_TEST_HOST/secrets.json has its name...
+    "secret exists -- "*) jq -e --arg name "$4" 'any(.[]; .Spec.Name == $name)' "$HOST/secrets.json" > /dev/null ;;
     # The secrets of LPOD_TEST_HOST/secrets.json with the IDs, which may come
     # after "--"...
     "secret inspect "*)

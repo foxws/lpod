@@ -2003,6 +2003,64 @@ said "Set APP_URL to an http:// or https:// address."
 calls_like "^xdg-open" 1
 rm -f "${HOME}/.env"
 
+test_case "proxy routes lists every application's routes, with the proxy's layout"
+PROXY_DIR="${HOME}/.config/pods-proxy"
+rm -rf "$PROXY_DIR"
+lpod proxy routes --json
+check '. == {"contract": 1, "proxy": {"installed": false, "running": false, "layout": "sites", "domain": null}, "routes": []}'
+mkdir -p "${PROXY_DIR}/sites"
+printf '%s\n' '# lpod-routes: [{"role":"app","host":"demo.home.arpa","upstream":"systemd-demo-app:8000","main":true},{"role":"ws","host":"demo-ws.home.arpa","upstream":"systemd-demo-app:6001","main":false,"via":"main"}]' > "${PROXY_DIR}/sites/demo.caddy"
+printf '%s\n' '# lpod-routes: [{"role":"app","host":"glance.home.arpa","upstream":"systemd-glance:8080","main":true}]' > "${PROXY_DIR}/sites/glance.Caddyfile"
+# A site of the user's own, and one without routes, add none...
+printf 'extra.home.arpa {\n\trespond "hi"\n}\n' > "${PROXY_DIR}/sites/extra.Caddyfile"
+printf 'not a site\n' > "${PROXY_DIR}/sites/notes.txt"
+printf '{\n\tadmin unix//config/admin.sock\n}\n\n*.Home.Example.com {\n\timport sites/*.caddy\n}\n' > "${PROXY_DIR}/Caddyfile"
+add_quadlet pods-proxy.container pods-proxy $'[Container]\nImage=docker.io/library/caddy:2'
+printf 'Id=pods-proxy.service\nActiveState=active\nSubState=running\n' > "${LPOD_TEST_HOST}/units/pods-proxy.service"
+forget_calls
+lpod proxy routes --json
+check '.proxy == {"installed": true, "running": true, "layout": "handlers", "domain": "home.example.com"}'
+check '[.routes[] | {application, role, target}] == [
+    {"application": "demo", "role": "app", "target": "systemd-demo-app:8000"},
+    {"application": "demo", "role": "ws", "target": "systemd-demo-app:8000"},
+    {"application": "glance", "role": "app", "target": "systemd-glance:8080"}
+]'
+keeps_contract proxy-routes '.'
+keeps_contract proxy-routes '.proxy'
+keeps_contract proxy-routes '.routes[0]'
+calls "$QUADLET_LIST" 1
+calls_like "^systemctl" 1
+rm -rf "$PROXY_DIR"
+
+test_case "proxy settings shows what lpod stored, or reads a Caddyfile lpod didn't write"
+PROXY_DIR="${HOME}/.config/pods-proxy"
+rm -rf "$PROXY_DIR"
+lpod proxy settings --json
+check '.proxy == {"installed": false, "running": false} and .settings.managed == false and .settings.mode == null'
+check '.settings.http_port == null and .settings.dns_token == false and .host.scope == "rootless"'
+keeps_contract proxy-settings '.'
+keeps_contract proxy-settings '.settings'
+keeps_contract proxy-settings '.host'
+mkdir -p "$PROXY_DIR" "${LPOD_TEST_HOST}/quadlets/pods-proxy.container.d"
+add_quadlet pods-proxy.container pods-proxy $'[Container]\nImage=docker.io/library/caddy:2\nPublishPort=8080:80'
+printf '[Container]\nPublishPort=[::]:8443:443\nPublishPort=8443:443/udp\nImage=ghcr.io/example/caddy:2\nSecret=cf,type=env,target=CLOUDFLARE_API_TOKEN\n' > "${LPOD_TEST_HOST}/quadlets/pods-proxy.container.d/ports.conf"
+printf '{\n\temail you@example.test\n\tlocal_certs\n}\n\nimport sites/*.Caddyfile\n' > "${PROXY_DIR}/Caddyfile"
+forget_calls
+lpod proxy settings --json
+check '.proxy.installed and (.settings | .managed == false and .mode == "local" and .email == "you@example.test" and .image == "ghcr.io/example/caddy:2")'
+check '.settings | .http_port == 8080 and .https_port == 8443 and .dns_token == true'
+calls "$QUADLET_LIST" 1
+calls "podman secret exists -- pods-proxy-dns-token" 1
+# A Caddyfile lpod wrote has the settings it stored...
+printf '%s\n' '# lpod-proxy: {"mode":"wildcard","email":null,"domain":"home.example.com","dns_provider":"cloudflare","resolvers":"1.1.1.1","http_port":80,"https_port":443,"image":null}' '{' '}' > "${PROXY_DIR}/Caddyfile"
+lpod proxy settings --json
+check '.settings | .managed and .mode == "wildcard" and .domain == "home.example.com" and .resolvers == "1.1.1.1" and .image == null and .email == null'
+printf 'not JSON\n' | sed 's/^/# lpod-proxy: /' > "${PROXY_DIR}/Caddyfile"
+lpod_status proxy settings --json
+exited_with 1
+said "lpod can't read the proxy's settings in its Caddyfile"
+rm -rf "$PROXY_DIR"
+
 test_case "the proxy only trusts forwarded headers behind another proxy"
 CADDYFILE="${HOME}/.config/pods-proxy/Caddyfile"
 lpod proxy settings set --stdin --json < <(echo '{"mode": "letsencrypt", "email": "admin@example.test"}') && check '.ok'

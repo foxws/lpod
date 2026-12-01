@@ -823,6 +823,76 @@ type AppRoute struct {
 	Target *string `json:"target"`
 }
 
+// ProxyRoutes is what "lpod proxy routes --json" prints
+// (proxy-routes.json): the Pods proxy, and every application's routes.
+type ProxyRoutes struct {
+	Contract int          `json:"contract"`
+	Proxy    ProxyLayout  `json:"proxy"`
+	Routes   []ProxyRoute `json:"routes"`
+}
+
+// ProxyState is whether the Pods proxy is installed and running.
+type ProxyState struct {
+	Installed bool `json:"installed"`
+	Running   bool `json:"running"`
+}
+
+// ProxyLayout is ProxyState with how its Caddyfile takes routes.
+type ProxyLayout struct {
+	ProxyState
+	// Layout is "handlers" when the Caddyfile imports sites/*.caddy inside a
+	// wildcard site, or else "sites".
+	Layout string `json:"layout"`
+	// Domain is the wildcard site's domain in the handlers layout, such as
+	// "home.example.com", or null.
+	Domain *string `json:"domain"`
+}
+
+// ProxyRoute is an AppRoute with the application it's of.
+type ProxyRoute struct {
+	Application string `json:"application"`
+	AppRoute
+}
+
+// ProxySettings is what "lpod proxy settings --json" prints
+// (proxy-settings.json).
+type ProxySettings struct {
+	Contract int               `json:"contract"`
+	Proxy    ProxyState        `json:"proxy"`
+	Settings ProxyCertificates `json:"settings"`
+	Host     ProxyHost         `json:"host"`
+}
+
+// ProxyCertificates is how the Pods proxy gets its certificates, its ports
+// and its image: what "proxy settings set" stored, or else what can be read
+// from a Caddyfile lpod didn't write.
+type ProxyCertificates struct {
+	// Managed says whether lpod wrote the Caddyfile, with the settings.
+	Managed bool `json:"managed"`
+	// Mode is "letsencrypt", "local", "wildcard" or "http", or null
+	// without a Caddyfile.
+	Mode        *string `json:"mode"`
+	Email       *string `json:"email"`
+	Domain      *string `json:"domain"`
+	DNSProvider *string `json:"dns_provider"`
+	Resolvers   *string `json:"resolvers"`
+	// Image is the proxy's image when a drop-in sets another one than its
+	// Quadlet, or null.
+	Image     *string `json:"image"`
+	HTTPPort  *int    `json:"http_port"`
+	HTTPSPort *int    `json:"https_port"`
+	// DNSToken says whether the proxy has a token for its DNS provider.
+	DNSToken bool `json:"dns_token"`
+}
+
+// ProxyHost is what the host allows the proxy, in "proxy settings".
+type ProxyHost struct {
+	Scope string `json:"scope"`
+	// UnprivilegedPortStart is the lowest port rootless containers may
+	// publish, or null when rootful.
+	UnprivilegedPortStart *int `json:"unprivileged_port_start"`
+}
+
 // ApplicationDetail is an Application with what "APP status" adds. Go
 // writes the fields of the embedded Application as its own.
 type ApplicationDetail struct {
