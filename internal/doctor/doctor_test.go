@@ -102,8 +102,7 @@ func healthy(answers map[string]string, files map[string]string, paths map[strin
 
 			return "/usr/bin/" + name, nil
 		},
-		Owner:  func(os.FileInfo) (int, bool) { return 1000, true },
-		Script: "/home/blue/.local/bin/lpod.sh",
+		Owner: func(os.FileInfo) (int, bool) { return 1000, true },
 	}
 }
 
@@ -119,7 +118,7 @@ func statuses(report contract.Doctor) string {
 func TestCheckOnAHealthyHost(t *testing.T) {
 	report := Check(context.Background(), healthy(nil, nil, nil), "4.3.0")
 
-	want := "podman=ok cgroups=ok storage=ok jq=ok git=ok download=ok systemd=ok linger=ok runtime-dir=ok user-bus=ok cgroup-delegation=ok subids=ok ports=ok auto-update=ok failed-services=ok"
+	want := "podman=ok cgroups=ok storage=ok git=ok download=ok systemd=ok linger=ok runtime-dir=ok user-bus=ok cgroup-delegation=ok subids=ok ports=ok auto-update=ok failed-services=ok"
 	if got := statuses(report); got != want || report.Failures != 0 || report.Warnings != 0 || report.Lpod != "4.3.0" {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -146,7 +145,6 @@ func TestCheckFindsProblems(t *testing.T) {
 		"/proc/sys/net/ipv4/ip_unprivileged_port_start": "1024\n",
 	}, map[string]os.FileMode{"/run/user/1000/bus": 0})
 	m.FileSystem = func(string) (int64, error) { return 0x1021994, nil }
-	m.Script = ""
 
 	report := Check(context.Background(), m, "4.3.0")
 

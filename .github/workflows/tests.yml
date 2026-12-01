@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: shellcheck
-        run: shellcheck bin/lpod install.sh tests/run.sh tests/stubs/*
+        run: shellcheck install.sh tests/run.sh tests/stubs/*
 
   go:
     runs-on: ubuntu-latest
@@ -50,11 +50,8 @@ jobs:
       - name: go test
         run: go test -race ./...
 
-      # The tests run through the binary, which hands what it doesn't
-      # answer to lpod.sh next to it...
       - name: Run the tests against stubbed podman, systemctl and journalctl
         run: |
           mkdir -p "${RUNNER_TEMP}/lpod"
           CGO_ENABLED=0 go build -trimpath -o "${RUNNER_TEMP}/lpod/lpod" ./cmd/lpod
-          cp bin/lpod "${RUNNER_TEMP}/lpod/lpod.sh"
           LPOD_UNDER_TEST="${RUNNER_TEMP}/lpod/lpod" tests/run.sh

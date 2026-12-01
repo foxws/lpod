@@ -10,8 +10,7 @@ import (
 )
 
 // Current is the version of the contract the payloads follow. Tools refuse a
-// contract they don't know, so a breaking change to a payload bumps it, as
-// LPOD_CONTRACT in the bash script.
+// contract they don't know, so a breaking change to a payload bumps it.
 const Current = 1
 
 // Version is what "lpod version --json" prints (version.json).

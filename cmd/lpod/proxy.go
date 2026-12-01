@@ -30,10 +30,9 @@ func newProxy() *cobra.Command {
 		}},
 	} {
 		subcommand := &cobra.Command{
-			Use:         read.use,
-			Short:       read.short,
-			Args:        cobra.NoArgs,
-			Annotations: map[string]string{jsonOnly: "true"},
+			Use:   read.use,
+			Short: read.short,
+			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				payload, err := read.run(cmd.Context(), proxyHost())
 				if err != nil {

@@ -3,14 +3,13 @@
     "files.insertFinalNewline": true,
     "files.trimTrailingWhitespace": true,
 
-    // Bash: four spaces, as in bin/lpod, and shellcheck on every file the
+    // Bash: four spaces, as in install.sh and tests/run.sh, and shellcheck on every file the
     // tests.yml job checks, including the stand-ins without an extension.
     "[shellscript]": {
         "editor.insertSpaces": true,
         "editor.tabSize": 4
     },
     "files.associations": {
-        "**/bin/lpod": "shellscript",
         "**/tests/stubs/*": "shellscript"
     },
     "shellcheck.run": "onSave",

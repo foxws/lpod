@@ -16,10 +16,9 @@ import (
 // ... --json".
 func newQuadlet() *cobra.Command {
 	check := &cobra.Command{
-		Use:         "check --stdin --json",
-		Short:       "Check Quadlet files with the generator, next to the installed ones",
-		Args:        cobra.NoArgs,
-		Annotations: map[string]string{jsonOnly: "true"},
+		Use:   "check --stdin --json",
+		Short: "Check Quadlet files with the generator, next to the installed ones",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			files, err := quadlet.ReadFiles(cmd.InOrStdin())
 			if err != nil {
@@ -50,10 +49,9 @@ func newQuadlet() *cobra.Command {
 	var stdin bool
 
 	install := &cobra.Command{
-		Use:         "install APP --stdin --json",
-		Short:       "Install Quadlet files from stdin as an application",
-		Args:        cobra.ExactArgs(1),
-		Annotations: map[string]string{jsonOnly: "true", takesArgs: "true"},
+		Use:   "install APP --stdin --json",
+		Short: "Install Quadlet files from stdin as an application",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := quadlet.ValidApplication(args[0]); err != nil {
 				return err
@@ -97,10 +95,9 @@ func gitClient() repository.Client {
 // which prints what read returns for the URL.
 func newRepositoryCommand(use, short string, read func(cmd *cobra.Command, url string) (any, error)) *cobra.Command {
 	command := &cobra.Command{
-		Use:         use,
-		Short:       short,
-		Args:        cobra.ExactArgs(1),
-		Annotations: map[string]string{jsonOnly: "true", takesArgs: "true"},
+		Use:   use,
+		Short: short,
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payload, err := read(cmd, args[0])
 			if err != nil {

@@ -5,79 +5,7 @@ order: 2
 
 # Commands reference
 
-This page lists every command `lpod` provides, grouped by what they do.
-
-## Lifecycle
-
-| Command             | Description                                       |
-| -------------------- | -------------------------------------------------- |
-| `lpod app up`      | Start the service                                 |
-| `lpod app down`    | Stop the service                                  |
-| `lpod app restart` | Restart the service                               |
-| `lpod app status`  | Show the service's status                         |
-| `lpod app secrets` | Prompt for and set the service's Quadlet secrets  |
-
-## Artisan, PHP & Composer
-
-| Command                     | Description                                 |
-| ----------------------------- | --------------------------------------------- |
-| `lpod app artisan ...`      | Run an Artisan command (`art`/`a`)          |
-| `lpod app php ...`           | Run PHP                                      |
-| `lpod app composer ...`      | Run Composer                                 |
-| `lpod app debug ARTISAN...` | Run an Artisan command with Xdebug enabled  |
-| `lpod app xdebug on [MODE]` | Turn Xdebug on for web requests and workers (default mode `debug`) |
-| `lpod app xdebug off`        | Turn Xdebug off again                        |
-| `lpod app xdebug status`     | Show whether Xdebug is on                    |
-| `lpod app tinker`             | Start a Tinker session                       |
-
-### Xdebug
-
-`lpod app debug` runs one Artisan command with `XDEBUG_MODE=debug` (or your `XDEBUG_MODE`) and `XDEBUG_TRIGGER=1`.
-
-For web requests, `lpod app xdebug on` writes a Quadlet drop-in, `~/.config/containers/systemd/app.container.d/lpod-xdebug.conf` (`/etc/containers/systemd/` as root), that sets `XDEBUG_MODE`. It then restarts the service if it's running. Pass a mode such as `debug,profile` to use another one. `lpod app xdebug off` removes the drop-in and restarts the service again.
-
-With `xdebug.start_with_request=trigger`, a session only starts for requests that carry `XDEBUG_TRIGGER` or `XDEBUG_SESSION`, e.g. from a browser extension. The image needs the Xdebug extension; `lpod` warns when it's missing.
-
-## Node, npm, pnpm, Yarn & Bun
-
-| Command            | Description |
-| -------------------- | ----------- |
-| `lpod app node ...` | Run Node    |
-| `lpod app npm ...`  | Run npm     |
-| `lpod app npx ...`  | Run npx     |
-| `lpod app pnpm ...` | Run pnpm    |
-| `lpod app pnpx ...` | Run pnpx    |
-| `lpod app yarn ...` | Run Yarn    |
-| `lpod app bun ...`  | Run Bun     |
-| `lpod app bunx ...` | Run bunx    |
-
-## Testing
-
-| Command                | Description                            |
-| ------------------------ | ----------------------------------------- |
-| `lpod app test`        | `php artisan test`                     |
-| `lpod app phpunit ...` | Run PHPUnit                            |
-| `lpod app pest ...`    | Run Pest                               |
-| `lpod app pint ...`    | Run Pint                               |
-| `lpod app dusk`        | Run Dusk tests (requires `laravel/dusk`) |
-| `lpod app dusk:fails`  | Re-run previously failed Dusk tests    |
-
-## Container CLI & binaries
-
-| Command                | Description                                       |
-| ------------------------- | ---------------------------------------------------- |
-| `lpod app shell`      | Shell into the container (alias `bash`)             |
-| `lpod app root-shell` | Root shell into the container (alias `root-bash`)   |
-| `lpod app bin TOOL`   | Run `./vendor/bin/TOOL`                             |
-| `lpod app run CMD`    | Run an arbitrary command in the container           |
-
-## Other
-
-| Command                            | Description                                                      |
-| ------------------------------------- | -------------------------------------------------------------------- |
-| `lpod app open`                    | Open the app URL in the browser                                  |
-| `lpod app artisan podman:publish`  | Publish the Podman container runtime files                       |
-| `lpod proxy export-cert [PATH]`    | Export the proxy's local CA certificate (default `~/proxy.crt`)  |
+This page lists every command `lpod` provides, grouped by what they do. `lpod help` lists them too, and `lpod COMMAND --help` shows a command's flags.
 
 ## Quadlet management
 
@@ -90,79 +18,14 @@ With `xdebug.start_with_request=trigger`, a session only starts for requests tha
 | `lpod print NAME`                      | Print the generated systemd unit                              |
 | `lpod reload`                          | Reload the systemd manager configuration (`daemon-reload`)    |
 
-Every Quadlet management command except `reload` accepts the same extra flags as `podman quadlet` itself — things like `--replace`, `--application`, `--force`, or `--ignore`. The `secrets` command (see [Lifecycle](#lifecycle) above) also forwards extra flags, but to `podman secret create` instead.
+Every Quadlet management command except `reload` accepts the same extra flags as `podman quadlet` itself — things like `--replace`, `--application`, `--force`, or `--ignore`.
 
-`lpod app secrets` is built into `lpod` — you don't need a separate script. It reads the `Secret=` lines from an installed unit (`podman quadlet print SERVICE.container`) and asks you for each one:
+## Proxy and routes from lpod 4.x
 
-| Secret type | What it asks for |
-| --- | --- |
-| `env` | A masked value, entered directly |
-| `mount` (default) | A file path (defaults to `.env`); `lpod` stores that file's contents |
+lpod 4.3 and earlier wrote the Pods proxy's Caddy config: its certificates and ports (`proxy settings set`), and each application's routes (`APP routes set`), on `# lpod-proxy:` and `# lpod-routes:` lines in `~/.config/pods-proxy/`. Pods 2.0 keeps those itself and delivers the proxy's config through generic commands such as `APP mount` and `APP files`, so lpod no longer writes them. What's left lets Pods 2.0 take over a host from Pods 1.x, until contract 2:
 
-If the same secret name is used more than once, `lpod` only asks for it once.
-
-For an `env` secret, leaving the value blank (just pressing Enter) skips it and keeps its current value untouched. This makes it easy to update a single secret with `lpod app secrets --replace` without having to re-enter every other one.
-
-## Proxy
-
-The Pods proxy is an application of its own, `pods-proxy`, installed with `lpod quadlet install pods-proxy --stdin --json` from Pods' `containers/proxy` and removed with `lpod pods-proxy remove --json`. `lpod proxy settings set` picks how it gets certificates, its ports and its image:
-
-| `mode` | Global options | Routes are written as |
-| --- | --- | --- |
-| `letsencrypt` | `email`, when given | a site per hostname, with a certificate from Let's Encrypt |
-| `local` | `local_certs` | a site per hostname, with a certificate from Caddy's local CA (see `proxy certificate`) |
-| `wildcard` | `email`, `acme_dns PROVIDER {env.TOKEN}` | handlers inside one `*.DOMAIN` site, with one certificate through a DNS challenge, which `abort`s unknown names |
-| `http` | `auto_https off` | a site per hostname over `http://`, for another proxy in front that handles HTTPS |
-
-```bash
-echo '{"mode": "wildcard", "email": "you@example.com", "domain": "home.example.com",
-    "dns_provider": "cloudflare", "dns_token": "...", "resolvers": "1.1.1.1",
-    "http_port": 80, "https_port": 443}' | lpod proxy settings set --stdin --json
-```
-
-- It writes `~/.config/pods-proxy/Caddyfile`, with the settings on its `# lpod-proxy:` line. Saving again replaces it, so add your own sites in `sites/*.Caddyfile`, which every mode imports. A Caddyfile lpod didn't write is kept next to it as `Caddyfile.TIMESTAMP.backup` first.
-- Only the `http` mode trusts `X-Forwarded-*` headers, and only from private addresses, since another proxy is in front there. The others replace them with what Caddy sees, as a client could send anything. A Caddyfile from an older lpod changes when the settings are saved again.
-- The Caddyfile's admin API listens on `unix//config/admin.sock` instead of port 2019, and lpod reloads Caddy through it.
-- `pods-proxy.container.d/lpod-proxy.conf` publishes `http_port` (default 80) and `https_port` (default 443, also over UDP for HTTP/3; not in `http` mode), and sets the `image`. A drop-in that only publishes ports, such as `install.sh`'s `install.conf` or a `ports.conf`, is removed; one that also sets other things is refused, so ports aren't published twice. Rootless Podman can't publish ports below `net.ipv4.ip_unprivileged_port_start`, which `proxy settings` reports.
-- The `wildcard` mode needs Caddy with the DNS provider's plugin, so its image is `ghcr.io/foxws/pods-proxy:main` unless `image` says otherwise; the other modes keep the Quadlet's `caddy:2`. `cloudflare` is the only `dns_provider` so far.
-- `dns_token` is kept as the Podman secret `pods-proxy-dns-token` and passed as `CLOUDFLARE_API_TOKEN`. Leave it out to keep the stored one. A drop-in of your own that already passes `CLOUDFLARE_API_TOKEN` keeps doing so, and a new token is then refused.
-- Every application's routes are written again for the new layout, then systemd is reloaded and the proxy restarted.
-
-## Routes
-
-The Pods proxy (`pods-proxy`, a Caddy Quadlet; see Pods' README) sends hostnames to the containers of the applications on the host. lpod keeps each application's routes and writes what the proxy needs. How it writes them depends on the proxy's Caddyfile (`~/.config/pods-proxy/Caddyfile`):
-
-| Layout | When | Routes file |
-| --- | --- | --- |
-| `sites` | The default | `sites/APP.Caddyfile`: a site per route, `{$PROXY_SCHEME:https}://HOST`, each getting its own certificate |
-| `handlers` | The Caddyfile has `import sites/*.caddy` inside a wildcard site (`*.home.example.com { … }`), with one certificate through a DNS challenge | `sites/APP.caddy`: a matcher and a `handle` per route, inside that site |
-
-```caddy
-# sites/hello.caddy in the handlers layout
-@hello host hello.home.example.com hello-ws.home.example.com
-handle @hello {
-	reverse_proxy host.containers.internal:8000 {
-		stream_close_delay 5m
-	}
-}
-```
-
-The routes file's `# lpod-routes:` line holds the routes as given. `pods-proxy.container.d/lpod-routes-APP.conf` has a `Network=` for each `.network` Quadlet of the application, so the proxy reaches its containers by name.
-
-```bash
-echo '{"routes": [
-    {"role": "app", "host": "hello.home.arpa", "upstream": "systemd-hello:8000"},
-    {"role": "ws", "host": "hello-ws.home.arpa", "upstream": "systemd-hello-reverb:6001", "via": "main"},
-    {"role": "mail", "host": "hello-mail.home.arpa", "upstream": "systemd-hello-mailpit:8025"}
-]}' | lpod hello routes set --stdin --json
-```
-
-- A `role` names the route (`app`, `ws`), a `host` is a hostname, and an `upstream` is a container and port. Hosts and roles are unique, and hosts are kept in lowercase. In the `handlers` layout, a host must be one label under the wildcard domain (`hello-ws.home.example.com`, not `ws.hello.home.example.com`), since that's all the certificate covers.
-- The first route is the main one unless another says `"main": true`. While the application is on demand, its main route goes to its socket (`host.containers.internal:PORT`), so a request wakes it. `ondemand enable` and `disable` rewrite it. The socket must listen on an address the proxy container reaches: with `--listen` on a loopback address (`127.0.0.1`, `::1`), the main route goes to its container instead, so it works while the app is awake and gets a 502 while it sleeps.
-- A route with `"via": "main"` goes where the main route goes, and shares its site or matcher, for applications that route their own hostnames (such as a Laravel application whose own Caddy forwards to Reverb). Such routes wake a sleeping application too. The others go to their containers, and get a 502 while the application sleeps.
-- Every `reverse_proxy` keeps WebSocket connections open for 5 minutes after a reload (`stream_close_delay 5m`), since lpod reloads Caddy whenever routes change.
-- When the networks the proxy joins change, lpod reloads systemd and restarts the proxy. Otherwise it reloads Caddy (`caddy reload` in `systemd-pods-proxy`, through the admin socket when the Caddyfile says `admin unix//…`), which keeps open connections up. A proxy that isn't running picks the routes up when it starts.
-- `PROXY_SCHEME` is `https` unless the proxy's environment says otherwise, such as `http` behind another proxy that handles HTTPS. The `handlers` layout uses the wildcard site's scheme.
+- `lpod proxy routes --json` and `lpod APP routes --json` read the routes lpod kept, and `lpod proxy settings --json` the proxy's settings: the ones lpod stored, or else what can be read from a Caddyfile lpod didn't write and from the proxy's Quadlet with its drop-ins. Pods imports them once.
+- `lpod APP routes remove --json` removes the routes lpod kept for an application: `sites/APP.caddy` or `sites/APP.Caddyfile`, and the proxy's drop-in `pods-proxy.container.d/lpod-routes-APP.conf`, after which it reloads systemd. It doesn't restart or reload the proxy: Pods does that once it has delivered its own routes.
 
 ## Timers
 
@@ -177,61 +40,28 @@ echo '{"timers": [
 
 | Key | Directive | Description |
 | --- | --- | --- |
-| `name` | | Names the timer: `APP-NAME.timer`. Lowercase letters, digits, `-` and `_`. `idle` is taken by [on-demand](#on-demand) |
+| `name` | | Names the timer: `APP-NAME.timer`. Lowercase letters, digits, `-` and `_`. `idle` is taken by the idle check of [on-demand](#on-demand-from-lpod-4x) |
 | `container` | `Unit=` | A container Quadlet of the application, without `.container`. Each container has at most one timer |
 | `on_calendar` | `OnCalendar=` | A calendar event (`hourly`, `*-*-* 02:00`, see systemd.time(7)), or a list of them |
 | `persistent` | `Persistent=` | Run once at boot when the host was off at a due time |
 | `randomized_delay_sec` | `RandomizedDelaySec=` | Wait up to this long after the due time, so hosts don't all start at once |
 | `timeout_start_sec` | `TimeoutStartSec=` | How long the container may take, in a `lpod-timer.conf` drop-in for it, such as `10min`, or `infinity` for a oneshot job that can take hours |
 
-The container should run once and exit: `Type=oneshot` in its `[Service]`, no `[Install]` section (so it doesn't also start at boot), and `HealthCmd=none`. It starts the services it `Requires=`, so a timer also wakes an application that's [on demand](#on-demand) and asleep, which sleeps again after its idle timeout.
+The container should run once and exit: `Type=oneshot` in its `[Service]`, no `[Install]` section (so it doesn't also start at boot), and `HealthCmd=none`. It starts the services it `Requires=`.
 
 Setting the timers replaces the ones the application had, and an empty list removes them. The settings are kept on each timer's `# lpod-timer:` line, so don't edit it by hand: run `set` again instead. `lpod APP timers run NAME` starts the container now, without waiting for it, and `lpod APP remove` removes the timers with the application.
 
-## On-demand
+## On-demand from lpod 4.x
 
-`lpod APP ondemand enable` lets a systemd socket start an application on its first request, and lets the application and the services it needs sleep when nobody uses it. The application only names its units; lpod writes the rest:
+lpod 4.3 and earlier could start an application on its first request through a systemd socket, and let it sleep when idle (`APP ondemand enable`). [Suspend](#suspend) replaces it, so lpod no longer turns it on. For an application that's still on demand:
 
-| File | Role |
-| --- | --- |
-| `APP-ondemand.socket` | Listens on `--port` (on the `--listen` address only, when given), and starts the proxy on the first connection |
-| `APP-ondemand.service` | `systemd-socket-proxyd`: starts the app and the `--worker` services (without waiting for them), forwards to `127.0.0.1` on `--port` + 10000, and exits after `--idle-timeout` without connections |
-| `lpod-ondemand.conf` for the main unit | Publishes the app's `--app-port` only on `127.0.0.1` on `--port` + 10000, stops it from starting at boot, and lets it stop once the proxy is gone (`StopWhenUnneeded=yes`) |
-| `APP-idle.service`, `APP-idle.timer` | With `--worker`: every minute, once the app is asleep, the scheduler isn't running and the `--idle-command` succeeds, stops the workers, so the services they need can sleep too |
-| `SCHEDULE.timer`, `lpod-ondemand.conf` for the scheduler | With `--schedule`: turns the scheduler container into a oneshot that only runs at the `--schedule-at` minutes |
-
-Starting the main unit on its own doesn't work once it has `StopWhenUnneeded=yes`: nothing needs it, so systemd stops it again. `lpod APP up` therefore starts `APP-ondemand.service` instead, the same way a request does, and the app sleeps again after `--idle-timeout` without connections. `restart` and `redeploy` do the same while the app sleeps, and restart it (and the proxy with it) while it's awake. `lpod APP down` stops it, and the next request wakes it.
-
-```bash
-lpod hello ondemand enable --json \
-    --port 8000 --app-port 8000 \
-    --worker hello-horizon \
-    --idle-container hello-horizon --idle-user docker \
-    --idle-command "php -d variables_order=EGPCS /app/artisan app:idle" \
-    --schedule hello-schedule --schedule-at "*:00" --schedule-at 02:00 \
-    --schedule-env "APP_COMMAND=php -d variables_order=EGPCS /app/artisan schedule:run"
-```
-
-| Option | Description |
-| --- | --- |
-| `--port PORT` | The port the socket listens on, on every address unless `--listen` says otherwise (up to 55535). A proxy sends the app's hostname here. The app gets this port + 10000 on `127.0.0.1`, where the proxy forwards to |
-| `--app-port PORT` | The port the app listens on inside its container |
-| `--listen ADDRESS` | The IP address the socket listens on, such as `127.0.0.1` to keep the app on this machine only, like `cockpit.socket` |
-| `--idle-timeout SPAN` | How long the proxy waits without connections before the app stops (default `10min`) |
-| `--worker NAME` | A container Quadlet of the app that keeps running after the app stops, such as a queue worker. Repeat it for more. The idle check stops them, and the next wake (a request or `lpod APP up`) starts them again |
-| `--idle-container NAME`, `--idle-command CMD` | The command the idle check runs in that container with `podman exec`. It succeeds when there's no work left. The command is split on whitespace, without quotes |
-| `--idle-user USER` | The user `podman exec` runs the idle command as |
-| `--schedule NAME` | The scheduler's container Quadlet |
-| `--schedule-at TIME` | A minute the scheduler runs in, as `*:MM` (every hour) or `HH:MM` (every day), in UTC. Repeat it for more. Each one also gets a wake-up 30 seconds before it, which starts the services the scheduler needs; the scheduler then waits for the due minute |
-| `--schedule-env KEY=VALUE` | An `Environment=` line for the scheduler, such as the command that runs the due tasks once. Repeat it for more. Values can't contain `$` |
-
-The app's container (or pod) is its main unit, as in the [JSON contract](#json-contract). The scheduler also gets the main unit's `Requires=`, with `After=`, since it now runs while the app sleeps. Enabling stops every unit of the application, so the app starts on the next request with the new port. Enabling again replaces what the last enable wrote. `lpod APP ondemand disable` removes it all and starts the app again, which then also starts at boot.
-
-The idle check needs the app's Quadlets to be installed as an application (`podman quadlet install --application`), so its units are known by name. The settings are kept on the `# lpod-ondemand:` line of the socket, so don't edit it by hand: run `enable` again instead.
+- `lpod APP ondemand status --json` shows the settings it was enabled with, from the `# lpod-ondemand:` line of its socket, so Pods can turn suspend on with matching ones.
+- `lpod APP ondemand disable --json` takes it off on-demand: it stops and removes `APP-ondemand.socket`, `APP-ondemand.service`, the idle check (`APP-idle.timer`, `APP-idle.service`), the scheduler's timer and the `lpod-ondemand.conf` drop-ins, reloads systemd, restarts the main unit with its own ports and starts the workers the idle check stopped. `APP suspend enable` does the same first.
+- `lpod APP up`, `restart` and `redeploy` still wake an application that's on demand and asleep, by starting `APP-ondemand.service`.
 
 ## Suspend
 
-`lpod APP suspend enable` pauses an application's background containers, such as a queue worker, Horizon or Vite, when nobody has visited it for a while and there's no work left, and starts them again on the next visit. The application itself keeps running, so a visit never waits for it. It's only in lpod in Go, and replaces [on-demand](#on-demand): `enable` takes an application that's on demand off it first (its socket, idle check, scheduler timer and `lpod-ondemand.conf` drop-ins), restarts it with its own ports and starts the workers the idle check stopped, so it runs all the time, with its background containers pausing instead.
+`lpod APP suspend enable` pauses an application's background containers, such as a queue worker, Horizon or Vite, when nobody has visited it for a while and there's no work left, and starts them again on the next visit. The application itself keeps running, so a visit never waits for it. It's only in lpod in Go, and replaces [on-demand](#on-demand-from-lpod-4x): `enable` takes an application that's on demand off it first (its socket, idle check, scheduler timer and `lpod-ondemand.conf` drop-ins), restarts it with its own ports and starts the workers the idle check stopped, so it runs all the time, with its background containers pausing instead.
 
 ```bash
 echo '{"containers": ["hello-horizon", "hello-vite"], "after": "15min",
@@ -277,7 +107,7 @@ lpod pods-proxy mount remove /etc/caddy/sites/hello.caddy --json
 
 ## JSON contract
 
-Tools such as Pods manage a host by running these commands over SSH. With `--json`, each one prints a single JSON object with a `contract` key, the version of the shapes below. A tool refuses a contract it doesn't know, and a breaking change to any of them bumps it. They need [jq](https://jqlang.org).
+Tools such as Pods manage a host by running these commands over SSH. With `--json`, each one prints a single JSON object with a `contract` key, the version of the shapes below. A tool refuses a contract it doesn't know, and a breaking change to any of them bumps it.
 
 | Command | Prints |
 | --- | --- |
@@ -295,27 +125,23 @@ Tools such as Pods manage a host by running these commands over SSH. With `--jso
 | `lpod APP mount rename FROM TO [--container NAME] --json` | `{"ok": true}`. Moves a file within one mount, replacing what's at `TO` |
 | `lpod APP mount remove PATH... [--container NAME] --json` | `removed`: the paths it removed, as they were given. One that's gone already is skipped |
 | `lpod APP logs --json [--lines N] [--since TIME\|boot]` | `entries`: the journal of the application's containers, pods and kubes, as `time`, `unit`, `priority` and `message`. `--lines` is the last 100 by default, up to 99999, and `--since` takes what journalctl does, such as `2026-11-18` or `-1h` |
-| `lpod APP up\|down\|restart --json [--no-block]` | `{"ok": true}`. `up` and `restart` act on the main unit, `down` stops every unit of the application. An on-demand application that sleeps is woken instead (see [On-demand](#on-demand)). With `--no-block`, it returns without waiting for systemd. An option the action doesn't take is refused |
+| `lpod APP up\|down\|restart --json [--no-block]` | `{"ok": true}`. `up` and `restart` act on the main unit, `down` stops every unit of the application. An on-demand application that sleeps is woken instead (see [On-demand](#on-demand-from-lpod-4x)). With `--no-block`, it returns without waiting for systemd. An option the action doesn't take is refused |
 | `lpod APP reload --json [--no-block]` | `{"ok": true}`. Reloads the application's main unit (`systemctl reload`), which runs what its Quadlet's `ReloadCmd=` or `ReloadSignal=` says, such as `caddy reload` for a proxy. A unit without one, or that isn't running, fails with systemd's message. With `--no-block`, it returns without waiting for systemd. Only in lpod in Go |
 | `lpod APP down --force --json` | `{"ok": true}`. Stops every unit of the application right away: it queues the stop (so `Restart=` doesn't start them again), kills their processes with SIGKILL, waits up to 10 seconds for them to go down, then clears their failed state and start limit with `reset-failed`. For an application stuck starting, in a restart loop or slow to shut down |
 | `lpod APP redeploy --json [--no-block]` | `{"ok": true}`. Pulls every image the application's containers use, except ones built on the host (`localhost/...`) and ones a container was created from by ID, then restarts its main unit, or wakes it when it's on demand and asleep. It stops at the first pull that fails, before restarting anything. With `--no-block`, a transient unit, `lpod-redeploy-APP` (with `APP` escaped as `systemd-escape` does), runs lpod itself to do the work, and logs to the journal |
 | `lpod APP secret add NAME --type env\|mount --target TARGET --json` | `{"ok": true}`. Writes the drop-in `lpod-secret-NAME.conf` for the application's main container, next to its Quadlet |
-| `lpod APP ondemand enable --json --port PORT --app-port PORT [...]` | `{"ok": true}`. Lets a socket start the application on its first request, and its units sleep when idle. See [On-demand](#on-demand) for the options |
 | `lpod APP suspend enable --stdin --json` | `{"ok": true}`. Pauses the application's background containers while it's quiet, with `{"containers", "after", "idle_command", "visits"}` on stdin. See [Suspend](#suspend). Only in lpod in Go |
 | `lpod APP suspend disable --json` | `{"ok": true}`. Starts what suspend paused, and removes its units and state |
 | `lpod APP suspend status --json` | `suspend`: whether it's `enabled`, the settings it was enabled with (`containers`, `after`, `idle_command` with its `container` and `command` or `null`, and `visits`), the containers it `paused` and `paused_at`, and its `last` decision: the `action` (`keep`, `pause` or `wake`), the `containers` it paused or woke, the `reason` and `at` when. The settings are `null` (`containers` empty) when it's off |
-| `lpod APP routes --json` | `routes`: the application's routes (see [Routes](#routes)), each with its `role`, `host`, `upstream`, whether it's the `main` one, and its `target`: the upstream, or the on-demand socket for the main route of an on-demand application |
-| `lpod APP routes set --stdin --json` | `{"ok": true}`. Replaces the application's routes with `{"routes": [{"role", "host", "upstream", "main", "via"}]}` on stdin, and applies them. An empty list removes them |
-| `lpod APP routes remove --json` | `{"ok": true}`. Removes the application's routes |
+| `lpod APP routes --json` | `routes`: the routes lpod 4.x kept for the application (see [Proxy and routes](#proxy-and-routes-from-lpod-4x)), each with its `role`, `host`, `upstream`, whether it's the `main` one, and its `target`: the upstream, or the on-demand socket for the main route of an on-demand application |
+| `lpod APP routes remove --json` | `{"ok": true}`. Removes the routes lpod 4.x kept for the application, and the proxy's drop-in for them |
 | `lpod APP timers --json` | `timers`: the application's timers (see [Timers](#timers)), each with its `name`, `unit` (`APP-NAME.timer`), `container`, `service`, the settings it was set with (`on_calendar` as a list, `persistent`, `randomized_delay_sec`, `timeout_start_sec`, `null` when not given), whether it's `enabled`, whether its container is `running`, its `next_run` and `last_run`, and the `last_result` of the container's service (`success`, `exit-code`, …, or `null` before the first run and while it runs) |
 | `lpod APP timers set --stdin --json` | `{"ok": true}`. Replaces the application's timers with `{"timers": [{"name", "container", "on_calendar", "persistent", "randomized_delay_sec", "timeout_start_sec"}]}` on stdin, and enables them. An empty list removes them |
 | `lpod APP timers remove --json` | `{"ok": true}`. Removes the application's timers |
 | `lpod APP timers run NAME --json` | `{"ok": true}`. Starts the container of the timer `NAME` now, without waiting for it |
 | `lpod proxy routes --json` | `proxy` (`installed`, `running`, the `layout` of its Caddyfile, `sites` or `handlers`, and the wildcard `domain` in the `handlers` layout) and `routes`: every application's routes, each with its `application` |
-| `lpod proxy settings --json` | `proxy` (`installed`, `running`), `settings` (see [Proxy](#proxy)): whether lpod wrote the Caddyfile (`managed`; if not, the settings are read from it as far as they can be), `mode`, `email`, `domain`, `dns_provider`, `resolvers`, `image` (`null` for the mode's own), `http_port` and `https_port` (as published, or `null`), and whether a `dns_token` is there; `host` (`scope`, and `unprivileged_port_start` when rootless) |
-| `lpod proxy settings set --stdin --json` | `{"ok": true, "backup": PATH}`, where `backup` is the hand-written Caddyfile it replaced, or `null`. Takes the settings on stdin |
-| `lpod proxy certificate --json` | `certificate`: the PEM of the proxy's local CA root (or `null` until Caddy has made one, or while the proxy isn't running), with its SHA-256 `fingerprint` and when it `expires` (`null` without openssl on the host) |
-| `lpod APP ondemand disable --json` | `{"ok": true}`. Removes what `enable` wrote, and starts the application again |
+| `lpod proxy settings --json` | `proxy` (`installed`, `running`), `settings` (see [Proxy and routes](#proxy-and-routes-from-lpod-4x)): whether lpod wrote the Caddyfile (`managed`; if not, the settings are read from it as far as they can be), `mode`, `email`, `domain`, `dns_provider`, `resolvers`, `image` (`null` for the mode's own), `http_port` and `https_port` (as published, or `null`), and whether a `dns_token` is there; `host` (`scope`, and `unprivileged_port_start` when rootless) |
+| `lpod APP ondemand disable --json` | `{"ok": true}`. Takes the application off on-demand: removes what `enable` wrote, restarts it, and starts its workers. Fails when it isn't on demand |
 | `lpod APP ondemand status --json` | `ondemand`: whether it's `enabled`, whether the socket is `listening`, whether the app is `awake` (its main unit runs), and the settings it was enabled with: `port`, `local_port`, `app_port`, `listen` (`null` for every address), `idle_timeout`, `workers`, `idle_check` (`container`, `user` and `command`, or `null`) and `schedule` (`container`, `at` and `environment`, or `null`). They're `null` (`workers` empty) when it's off |
 | `lpod secret rm NAME [--json]` | `{"ok": true}` |
 | `lpod APP remove --json [--volumes] [--images] [--secrets]` | `{"ok": true}`. Stops the application and removes its Quadlets: an application installed with `quadlet install` as a whole, and a Quadlet installed on its own by its file name. With the flags, also the volumes (its `.volume` Quadlets' and the ones its containers mount by name, with `Volume=` or `Mount=type=volume`), images and secrets no other application uses. What another application uses is read with its drop-ins, and as loosely as systemd might from every line of its files, since missing one would lose its data. A volume a container still uses stays, and so does anything whose name isn't a plain Podman name |
@@ -353,7 +179,7 @@ An application is what `podman quadlet install --application` (or `lpod install`
 
 On failure, the commands print the reason on stderr and exit with an error. Volume sizes are `null` in `volumes`, because working them out takes too long for a page load; `volumes sizes` works them out on its own.
 
-`quadlet check` and `quadlet install` read `{"files": [{"name": ..., "content": ...}]}` on stdin. File names are plain Quadlet file names, so nothing is written outside the Quadlet directory. The commands for containers, images, volumes, networks, the journal, events, pods, Quadlet files and settings only answer with `--json`, so the same words stay free as service names.
+`quadlet check` and `quadlet install` read `{"files": [{"name": ..., "content": ...}]}` on stdin. File names are plain Quadlet file names, so nothing is written outside the Quadlet directory. An application can be named like a listing, such as Pods' own `pods`: `lpod pods status --json` is the application's. The actions of an application or a container only run with `--json`.
 
 The `tests/fixtures/contract-1` folder holds an example payload for each command.
 
@@ -368,7 +194,6 @@ The `tests/fixtures/contract-1` folder holds an example payload for each command
 - that Podman 6.0 or newer runs, with the `podman quadlet` command;
 - that the host uses cgroup v2, which Quadlet needs;
 - which storage driver Podman uses, with a warning for `vfs`, which copies every image layer;
-- that jq is installed, while the bash script lpod hands some commands to is there (`lpod.sh`), which needs it;
 - that git is installed, for installing and updating from Git repositories;
 - that curl or wget is installed, for `lpod self-update`;
 - that the systemd manager is reachable;
@@ -398,7 +223,7 @@ It changes nothing. It prints how to fix each problem, and the commands that nee
 }
 ```
 
-The ids are `podman`, `jq`, `systemd`, `linger`, `subids`, `ports`, `proxy-certificate`, `app-url` and `failed-services`. Checks that don't apply, such as the rootless ones when running as root, are left out.
+The ids are `podman`, `cgroups`, `storage`, `git`, `download`, `systemd`, `linger`, `runtime-dir`, `user-bus`, `cgroup-delegation`, `subids`, `ports`, `auto-update` and `failed-services`. Checks that don't apply, such as the rootless ones when running as root, are left out.
 
 ## Updating
 

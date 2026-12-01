@@ -12,10 +12,8 @@ func TestRunPrintsTheVersion(t *testing.T) {
 	for _, args := range [][]string{{"--version"}, {"-v"}, {"version"}, {"version", "--short"}} {
 		var stdout, stderr bytes.Buffer
 
-		code, ported := run(context.Background(), args, &stdout, &stderr)
-
-		if !ported || code != 0 {
-			t.Errorf("%q: got ported %v and code %d (%s), want the version", args, ported, code, stderr.String())
+		if code := run(context.Background(), args, &stdout, &stderr); code != 0 {
+			t.Errorf("%q: got code %d (%s), want the version", args, code, stderr.String())
 		}
 
 		if stdout.String() != "lpod dev\n" {
@@ -24,12 +22,17 @@ func TestRunPrintsTheVersion(t *testing.T) {
 	}
 }
 
-func TestRunHandsOffWhatIsntPorted(t *testing.T) {
-	for _, args := range [][]string{{}, {"demo", "remove"}, {"demo", "restart"}, {"demo", "version"}, {"container", "demo-app", "pause", "--json"}, {"container", "demo-app", "restart"}, {"container", "demo-app", "exec", "--", "echo", "--json"}, {"help"}, {"completion"}, {"--help"}} {
+func TestRunRefusesWhatLpodDoesntHave(t *testing.T) {
+	for args, want := range map[string]string{
+		"demo restart":                    `Run "lpod help"`,
+		"demo artisan migrate":            `Run "lpod help"`,
+		"container demo-app pause --json": "Usage: lpod container NAME",
+		"container demo-app restart":      "Usage: lpod container NAME",
+	} {
 		var stdout, stderr bytes.Buffer
 
-		if _, ported := run(context.Background(), args, &stdout, &stderr); ported {
-			t.Errorf("%q: ported, want it handed to the bash script", args)
+		if code := run(context.Background(), strings.Fields(args), &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), want) {
+			t.Errorf("%q: got code %d and %q, want an error that points to lpod help", args, code, stderr.String())
 		}
 
 		if stdout.Len() != 0 {
@@ -38,89 +41,25 @@ func TestRunHandsOffWhatIsntPorted(t *testing.T) {
 	}
 }
 
-func TestIsPorted(t *testing.T) {
-	cases := []struct {
-		args []string
-		want bool
-	}{
-		{[]string{"version", "--json"}, true},
-		{[]string{"host"}, true},
-		{[]string{"host", "--json"}, true},
-		{[]string{"--json", "version"}, false},
-		{[]string{"hosts"}, false},
-		{[]string{"demo", "host"}, false},
-		{[]string{"images", "--json"}, true},
-		{[]string{"images"}, false},
-		{[]string{"images", "status", "--json"}, false},
-		{[]string{"images", "prune", "--json"}, true},
-		{[]string{"images", "prune"}, false},
-		{[]string{"image", "pull", "docker.io/library/valkey:9", "--json"}, true},
-		{[]string{"image", "pull", "--all-tags", "--json"}, true},
-		{[]string{"image", "pull", "docker.io/library/valkey:9"}, false},
-		{[]string{"image", "rm", "e5e5e5e5e5e5", "--json"}, true},
-		{[]string{"image", "--json"}, true},
-		{[]string{"image", "push", "x", "--json"}, false},
-		{[]string{"image", "status", "--json"}, false},
-		{[]string{"containers", "--json"}, true},
-		{[]string{"containers", "prune", "--json"}, true},
-		{[]string{"pods", "--json"}, true},
-		{[]string{"pods", "status", "--json"}, false},
-		{[]string{"volumes", "--json"}, true},
-		{[]string{"volumes", "sizes", "--json"}, true},
-		{[]string{"volumes", "sizes"}, false},
-		{[]string{"volumes", "prune", "--json"}, true},
-		{[]string{"networks", "--json"}, true},
-		{[]string{"networks", "prune", "--json"}, true},
-		{[]string{"events", "--json"}, true},
-		{[]string{"events", "--since", "1h", "--limit", "5", "--json"}, true},
-		{[]string{"events", "--since=1h", "--json"}, true},
-		{[]string{"events", "--since", "1h"}, false},
-		{[]string{"events", "--bogus", "--json"}, true},
-		{[]string{"journal", "--lines", "10", "--since", "boot", "--json"}, true},
-		{[]string{"journal", "status", "--json"}, false},
-		{[]string{"settings", "--json"}, true},
-		{[]string{"apps"}, true},
-		{[]string{"apps", "--json"}, true},
-		{[]string{"settings", "set", "--auto-update", "on", "--json"}, true},
-		{[]string{"settings", "set", "--auto-update", "on"}, false},
-		{[]string{"secret", "create", "db-password", "--stdin", "--json"}, true},
-		{[]string{"secret", "create", "db-password", "--stdin"}, true},
-		{[]string{"secret", "rm", "db-password", "--json"}, true},
-		{[]string{"secret", "rm", "--all", "--json"}, true},
-		{[]string{"volume", "rm", "demo-data", "--json"}, true},
-		{[]string{"volume", "export", "demo-data", "--json"}, true},
-		{[]string{"volume", "export", "demo-data", "--stop", "--json"}, true},
-		{[]string{"volume", "export", "demo-data"}, false},
-		{[]string{"network", "rm", "-f", "--json"}, true},
-		{[]string{"network", "rm", "iot"}, false},
-		{[]string{"quadlet", "check", "--stdin", "--json"}, true},
-		{[]string{"quadlet", "install", "hello", "--start", "--stdin", "--json"}, true},
-		{[]string{"quadlet", "install", "-rf", "--stdin", "--json"}, true},
-		{[]string{"quadlet", "fetch", "https://github.com/foxws/quadlets", "--ref", "main", "--json"}, true},
-		{[]string{"quadlet", "catalog", "https://github.com/foxws/quadlets", "--ref", "main", "--json"}, true},
-		{[]string{"quadlet", "tags", "https://github.com/foxws/quadlets", "--json"}, true},
-		{[]string{"quadlet", "head", "https://github.com/foxws/quadlets", "--ref", "main", "--json"}, true},
-		{[]string{"quadlet", "fetch", "https://github.com/foxws/quadlets", "--ref", "main"}, false},
-		{[]string{"quadlet", "check", "--stdin"}, false},
-		{[]string{"auto-update", "--dry-run", "--json"}, true},
-		{[]string{"auto-update", "--json"}, true},
-		{[]string{"auto-update", "--dry-run"}, false},
-		{[]string{"secrets", "--json"}, true},
-		{[]string{"self-update"}, true},
-		{[]string{"self-update", "v4.3.0", "--json"}, true},
-		{[]string{"self-upgrade", "main"}, true},
-		{[]string{"upgrade", "--json"}, true},
-		{[]string{"secrets"}, true},
-		{[]string{"secrets", "status", "--json"}, true},
-		{[]string{"list"}, true},
-		{[]string{"install", "demo.container", "--replace"}, true},
-		{[]string{"reload"}, true},
+func TestHelpListsTheActions(t *testing.T) {
+	for _, args := range [][]string{{}, {"help"}, {"--help"}} {
+		var stdout, stderr bytes.Buffer
+
+		if code := run(context.Background(), args, &stdout, &stderr); code != 0 {
+			t.Errorf("%q: got code %d (%s)", args, code, stderr.String())
+		}
+
+		for _, want := range []string{"  doctor ", "lpod APP status --json ", "lpod APP secret add NAME --json ", "lpod container NAME exec COMMAND [ARG...] --json "} {
+			if !strings.Contains(stdout.String(), want) {
+				t.Errorf("%q: the help lacks %q", args, want)
+			}
+		}
 	}
 
-	for _, c := range cases {
-		if got := isPorted(newRoot(&bytes.Buffer{}), c.args); got != c.want {
-			t.Errorf("isPorted(%q) = %v, want %v", c.args, got, c.want)
-		}
+	var stdout, stderr bytes.Buffer
+
+	if run(context.Background(), []string{"version", "--help"}, &stdout, &stderr); strings.Contains(stdout.String(), "Application actions") {
+		t.Error("a command's help lists the application actions")
 	}
 }
 
@@ -186,10 +125,10 @@ func TestAsAppCommand(t *testing.T) {
 func TestRunRefusesArgumentsHostDoesntTake(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	code, ported := run(context.Background(), []string{"host", "extra"}, &stdout, &stderr)
+	code := run(context.Background(), []string{"host", "extra"}, &stdout, &stderr)
 
-	if !ported || code != 1 || !strings.Contains(stderr.String(), "unknown command") {
-		t.Errorf("got ported %v, code %d and %q, want an error", ported, code, stderr.String())
+	if code != 1 || !strings.Contains(stderr.String(), "unknown command") {
+		t.Errorf("got code %d and %q, want an error", code, stderr.String())
 	}
 }
 
@@ -222,14 +161,14 @@ func TestAsContainerCommand(t *testing.T) {
 	}
 }
 
-func TestUnknownFlagsAreReportedAsTheBashScriptDoes(t *testing.T) {
+func TestUnknownFlagsAreReportedAsUnknownOptions(t *testing.T) {
 	for args, want := range map[string]string{
 		"container demo-app exec --tty --json -- true": "Unknown option: --tty\n",
 		"events -x --json": "Unknown option: -x\n",
 	} {
 		var stdout, stderr bytes.Buffer
 
-		if code, _ := run(context.Background(), strings.Fields(args), &stdout, &stderr); code != 1 || stderr.String() != want {
+		if code := run(context.Background(), strings.Fields(args), &stdout, &stderr); code != 1 || stderr.String() != want {
 			t.Errorf("%s: got %d and %q, want %q", args, code, stderr.String(), want)
 		}
 	}
@@ -239,9 +178,9 @@ func TestRunRefusesAnApplicationNameThatLooksLikeAFlag(t *testing.T) {
 	for _, name := range []string{"-rf", "--all", "../hello", ""} {
 		var stdout, stderr bytes.Buffer
 
-		code, ported := run(context.Background(), []string{"quadlet", "install", name, "--stdin", "--json"}, &stdout, &stderr)
-		if !ported || code != 1 || stderr.String() != "Invalid application name: "+name+".\n" {
-			t.Errorf("%q: got %v, %d and %q", name, ported, code, stderr.String())
+		code := run(context.Background(), []string{"quadlet", "install", name, "--stdin", "--json"}, &stdout, &stderr)
+		if code != 1 || stderr.String() != "Invalid application name: "+name+".\n" {
+			t.Errorf("%q: got %d and %q", name, code, stderr.String())
 		}
 	}
 }
@@ -258,9 +197,9 @@ func TestPassThroughsKeepTheArgumentsAndTheExitCode(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	code, ported := run(context.Background(), []string{"install", "--replace", "demo.container"}, &stdout, &stderr)
-	if !ported || code != 3 || stdout.String() != "podman quadlet install --replace demo.container\n" || stderr.Len() != 0 {
-		t.Errorf("got %v, %d, %q and %q", ported, code, stdout.String(), stderr.String())
+	code := run(context.Background(), []string{"install", "--replace", "demo.container"}, &stdout, &stderr)
+	if code != 3 || stdout.String() != "podman quadlet install --replace demo.container\n" || stderr.Len() != 0 {
+		t.Errorf("got %d, %q and %q", code, stdout.String(), stderr.String())
 	}
 }
 
@@ -276,7 +215,7 @@ func TestPassThroughsExitQuietlyWhenASignalStopsTheCommand(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 
-	if code, _ := run(context.Background(), []string{"list"}, &stdout, &stderr); code != 128+13 || stderr.Len() != 0 {
+	if code := run(context.Background(), []string{"list"}, &stdout, &stderr); code != 128+13 || stderr.Len() != 0 {
 		t.Errorf("got %d and %q, want 141 and nothing", code, stderr.String())
 	}
 }

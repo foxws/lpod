@@ -14,10 +14,9 @@ func newEvents() *cobra.Command {
 	var options events.Options
 
 	command := &cobra.Command{
-		Use:         "events --json",
-		Short:       "List what happened to the containers and images lately",
-		Args:        cobra.NoArgs,
-		Annotations: map[string]string{jsonOnly: "true"},
+		Use:   "events --json",
+		Short: "List what happened to the containers and images lately",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			podmanClient, _ := clients()
 
@@ -43,10 +42,9 @@ func newJournal() *cobra.Command {
 	var options journal.Options
 
 	command := &cobra.Command{
-		Use:         "journal --json",
-		Short:       "Show the journal of the Quadlets' units and of auto-update",
-		Args:        cobra.NoArgs,
-		Annotations: map[string]string{jsonOnly: "true"},
+		Use:   "journal --json",
+		Short: "Show the journal of the Quadlets' units and of auto-update",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			podmanClient, _ := clients()
 			reader := journal.Reader{User: !rootful(), Run: runner.Exec}

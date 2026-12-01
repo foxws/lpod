@@ -26,10 +26,9 @@ import (
 // reads from Podman. Like the bash script, it only answers with --json.
 func newListing(name, short string, list func(context.Context, podman.Client) (any, error)) *cobra.Command {
 	command := &cobra.Command{
-		Use:         name + " --json",
-		Short:       short,
-		Args:        cobra.NoArgs,
-		Annotations: map[string]string{jsonOnly: "true"},
+		Use:   name + " --json",
+		Short: short,
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			podmanClient, _ := clients()
 

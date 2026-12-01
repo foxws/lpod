@@ -5,22 +5,24 @@ order: 1
 
 # Usage
 
-Every command follows the same shape:
+lpod's commands come in three shapes:
 
 ```sh
-lpod SERVICE COMMAND [options] [arguments]
+lpod COMMAND [options] [arguments]          # lpod apps, lpod install ./hello.container
+lpod APP ACTION [options] --json            # lpod hello restart --json
+lpod container NAME ACTION [options] --json # lpod container hello logs --json
 ```
 
-`SERVICE` is the name of a Quadlet service — your app, or a sibling service like `pgsql`.
+`APP` is an application: what `podman quadlet install --application` (or `lpod install`) grouped the Quadlets under, or one of its Quadlets without the extension. A Quadlet installed on its own is an application of its own. An application can't be named like one of lpod's commands, such as `install` or `doctor`, except for the listings, such as `pods`: `lpod pods status --json` is the application's.
 
-A few commands manage Quadlets themselves instead of talking to a running service, so they skip the `SERVICE` name: `install`, `remove`, `uninstall`, `list`, `print`, `reload`, `doctor` and `self-update` (also `self-upgrade` and `upgrade`). So a service can't be named like one of them.
+`lpod help` lists every command and every action, and `lpod COMMAND --help` shows a command's flags. An unknown command fails, and says so.
 
 ## Container naming
 
-Quadlet names the actual container `systemd-SERVICE` (for example, `systemd-my-app`) rather than just `SERVICE`, so it doesn't clash with containers you're not managing through Quadlet. `lpod` handles this naming for you automatically in commands that run inside the container (`shell`, `run`, `artisan`, and similar) — you always refer to the service by its plain `SERVICE` name. You'll only see the `systemd-` prefix if you inspect containers directly with `podman ps`.
+Quadlet names the container `systemd-NAME` (for example, `systemd-hello`) unless its Quadlet sets `ContainerName=`, so it doesn't clash with containers you're not managing through Quadlet. `lpod container NAME` takes the container's own name, or its ID.
 
 ## Checking the version
 
-Run `lpod --version` (or `-v` / `version`) to print the installed version.
+Run `lpod --version` (or `-v` / `version`) to print the installed version, and `lpod version --json` for Podman's and systemd's too.
 
 Continue to [Commands reference](./commands.md) for the full list of commands.

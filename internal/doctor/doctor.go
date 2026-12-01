@@ -53,9 +53,6 @@ type Machine struct {
 	LookPath func(string) (string, error)
 	// Owner is the UID that owns a path.
 	Owner func(os.FileInfo) (int, bool)
-	// Script is the bash script lpod hands commands to, or "" when it has
-	// none, which only needs jq while it's there.
-	Script string
 }
 
 // Check runs every check, for "lpod doctor", in the order they're shown.
@@ -150,21 +147,13 @@ func checkStorage(ctx context.Context, m Machine, add func(string, string, strin
 	}
 }
 
-// checkCommands checks for the commands lpod runs: jq while the bash
-// script is there, git for repositories, and curl or wget for upgrades.
+// checkCommands checks for the commands lpod runs: git for repositories,
+// and curl or wget for upgrades.
 func checkCommands(m Machine, add func(string, string, string, string)) {
 	found := func(name string) bool {
 		_, err := m.LookPath(name)
 
 		return err == nil
-	}
-
-	if m.Script != "" {
-		if found("jq") {
-			add(OK, "jq", "jq is installed, for the commands the bash script still answers (contract "+strconv.Itoa(contract.Current)+")", "")
-		} else {
-			add(Warn, "jq", "jq isn't installed, so the commands the bash script still answers don't work", "Install jq from your distribution's packages.")
-		}
 	}
 
 	if found("git") {

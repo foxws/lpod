@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -24,9 +23,8 @@ func newRoot(stdout io.Writer) *cobra.Command {
 		Short:   "Run Podman Quadlet applications",
 		Version: version,
 		// lpod prints its own errors, once, without the usage...
-		SilenceErrors: true,
-		SilenceUsage:  true,
-		// "lpod help" and "lpod completion" are still the bash script's...
+		SilenceErrors:     true,
+		SilenceUsage:      true,
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
 	}
 
@@ -36,58 +34,98 @@ func newRoot(stdout io.Writer) *cobra.Command {
 	root.AddCommand(newVersion(), newHost(), newAutoUpdate(), newEvents(), newJournal(), newSettings(), newApps(), newApp(), newContainer(), newImage(), newVolume(), newNetwork(), newSecret(), newQuadlet(), newProxy(), newSelfUpdate(), newDoctor())
 	root.AddCommand(newListings()...)
 	root.AddCommand(newPassThroughs()...)
+	root.SetUsageTemplate(root.UsageTemplate() + actionsHelp(root))
 
 	return root
 }
 
-// jsonOnly marks a command that only answers with --json, such as
-// "lpod images --json". Without --json, the same word is free as the name of
-// an application or service, as in "lpod images status".
-const jsonOnly = "lpod/json-only"
+// groupOnly marks a command that only prints its usage, such as "lpod APP
+// mount", so "lpod help" lists its subcommands instead.
+const groupOnly = "lpod/group-only"
 
-// takesArgs marks a --json command whose words are its arguments, such as
-// "lpod image pull REF --json", not an application named like it.
-const takesArgs = "lpod/takes-args"
+// actionsHelp lists the actions of "lpod APP ACTION --json" and "lpod
+// container NAME ACTION --json" for "lpod help", which the hidden commands
+// they run as leave out.
+func actionsHelp(root *cobra.Command) string {
+	var help strings.Builder
 
-// isPorted says whether lpod implements args in Go: "--version", or one of
-// root's commands. Anything else, such as "lpod demo status", goes to the
-// bash script.
-func isPorted(root *cobra.Command, args []string) bool {
-	if len(args) == 0 {
-		return false
+	for _, group := range []struct{ hidden, title, name, placeholder string }{
+		{appCommand, "Application actions", "APP", "APP"},
+		{containerCommand, "Container actions", "container NAME", "NAME"},
+	} {
+		command, _, err := root.Find([]string{group.hidden})
+		if err != nil || command == root {
+			continue
+		}
+
+		help.WriteString("{{if not .HasParent}}\n" + group.title + ":\n")
+
+		for _, action := range actionLines(command, "lpod "+group.name, group.placeholder) {
+			help.WriteString("  " + action + "\n")
+		}
+
+		help.WriteString("{{end}}")
 	}
 
-	if slices.Contains([]string{"--version", "-v"}, args[0]) {
-		return true
+	return help.String()
+}
+
+// actionLines are "lpod APP status --json  Show ..." for every action under
+// command, and their subcommands, with the application or container named
+// once, after lpod: prefix ends with it, so placeholder, such as "APP",
+// leaves their usages.
+func actionLines(command *cobra.Command, prefix, placeholder string) []string {
+	var lines []string
+
+	width := 0
+	usages := map[*cobra.Command]string{}
+
+	var walk func(*cobra.Command, string)
+	walk = func(c *cobra.Command, path string) {
+		for _, sub := range c.Commands() {
+			if sub.Hidden || sub.Name() == "help" {
+				continue
+			}
+
+			words := strings.Fields(sub.Use)
+			usage := prefix + path + " " + words[0]
+
+			for _, word := range words[1:] {
+				if word != placeholder {
+					usage += " " + word
+				}
+			}
+
+			if sub.Runnable() && sub.Annotations[groupOnly] == "" {
+				usages[sub] = usage
+				width = max(width, len(usage))
+			}
+
+			walk(sub, path+" "+words[0])
+		}
 	}
 
-	command, rest, err := root.Find(args)
-	if err != nil || command == root {
-		return false
+	walk(command, "")
+
+	order := []*cobra.Command{}
+	var collect func(*cobra.Command)
+	collect = func(c *cobra.Command) {
+		for _, sub := range c.Commands() {
+			if _, ok := usages[sub]; ok {
+				order = append(order, sub)
+			}
+
+			collect(sub)
+		}
 	}
 
-	if command.Annotations[jsonOnly] == "" {
-		return true
+	collect(command)
+
+	for _, sub := range order {
+		lines = append(lines, usages[sub]+strings.Repeat(" ", width-len(usages[sub])+2)+sub.Short)
 	}
 
-	// The flags are parsed to find what's left: a word after a --json
-	// listing is an application named like it, as in "lpod images status
-	// --json", or one of its subcommands that's still the bash script's,
-	// such as "lpod images prune --json". A flag lpod doesn't know is an
-	// error for lpod in Go to print...
-	withArgs := command.Annotations[takesArgs] != ""
-
-	if !withArgs && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
-		return false
-	}
-
-	if err := command.ParseFlags(rest); err != nil {
-		return slices.Contains(rest, "--json")
-	}
-
-	asJSON, _ := command.Flags().GetBool("json")
-
-	return asJSON && (withArgs || len(command.Flags().Args()) == 0)
+	return lines
 }
 
 // rootful says whether lpod runs as root, which manages the system's

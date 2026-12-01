@@ -1,6 +1,6 @@
 # lpod
 
-A single bash script for managing [Podman Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) services on the host. Wraps `podman exec`, `podman quadlet`, and `systemctl`; unrecognized commands pass straight through to `podman`.
+A single static binary that installs, runs and reads [Podman Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) applications on a host. It wraps `podman quadlet`, `podman` and `systemctl`, and its `--json` commands print one JSON object each, for tools to read.
 
 Pairs naturally with [Pods](https://github.com/foxws/pods), a web UI that manages a host through lpod's `--json` commands, but `lpod` doesn't require it — point it at any Quadlet-managed service.
 
@@ -8,7 +8,7 @@ Pairs naturally with [Pods](https://github.com/foxws/pods), a web UI that manage
 
 - Linux with systemd (macOS, Windows, and WSL are not supported)
 - Podman with Quadlet support
-- For the `--json` commands that tools such as Pods run: `jq`, and `git` for `quadlet fetch`, `catalog`, `tags` and `head`
+- `git`, for `quadlet fetch`, `catalog`, `tags` and `head`
 
 ## Install
 
@@ -16,21 +16,20 @@ Pairs naturally with [Pods](https://github.com/foxws/pods), a web UI that manage
 curl -fsSL https://github.com/foxws/lpod/releases/latest/download/install.sh | bash
 ```
 
-Installs `lpod` to `~/.local/bin`, verified against the release's checksums. Upgrade with `lpod self-update`. No PHP or Composer required. lpod is being rewritten in Go ([#59](https://github.com/foxws/lpod/issues/59)): on amd64 and arm64 it's a Go binary with the bash script next to it as `lpod.sh`. See [Installation](docs/installation.md) for pinning a release, installing by hand, and a shell alias.
+Installs `lpod` to `~/.local/bin`, verified against the release's checksums, on amd64 or arm64. Upgrade with `lpod self-update`. See [Installation](docs/installation.md) for pinning a release and installing by hand.
 
 ## Usage
 
 ```sh
-lpod SERVICE COMMAND [options] [arguments]
+lpod install ./hello.container   # install Quadlet files, as podman quadlet install does
+lpod apps                        # list the applications and their state
+lpod hello restart --json        # restart an application
+lpod container hello logs --json # what a container logged last
+lpod doctor                      # check the host
+lpod help                        # every command
 ```
 
-```sh
-lpod app up            # start the service
-lpod app shell         # shell into the container
-lpod app artisan migrate
-```
-
-`SERVICE` is a Quadlet service name (your app, or a sibling like `pgsql`). See [Usage](docs/usage.md) for details.
+See [Usage](docs/usage.md) for details.
 
 ## Docs
 
@@ -47,7 +46,7 @@ Full documentation: browse [`docs/`](docs)
 tests/run.sh
 ```
 
-Builds lpod from the checkout, with the bash script next to it as `lpod.sh`, and runs its `--json` commands against stand-ins for `podman`, `systemctl`, `journalctl` and `loginctl` (`tests/stubs`), which answer from the host in `tests/host`. It checks the output, the keys of the contract's fixtures (`tests/fixtures`) and how often lpod asks the host. It needs Go, bash and jq. To test a build of your own, such as a release's, set `LPOD_UNDER_TEST` to it, with `lpod.sh` next to it.
+Builds lpod from the checkout, and runs its `--json` commands against stand-ins for `podman`, `systemctl`, `journalctl` and `loginctl` (`tests/stubs`), which answer from the host in `tests/host`. It checks the output, the keys of the contract's fixtures (`tests/fixtures`) and how often lpod asks the host. It needs Go, bash and jq. To test a build of your own, such as a release's, set `LPOD_UNDER_TEST` to it.
 
 The Go code has its own tests too: `go test ./...`.
 
