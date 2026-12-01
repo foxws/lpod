@@ -25,6 +25,7 @@ type fakeHost struct {
 	invocation   string
 	idleCode     int
 	idleOut      string
+	idleErr      string
 	needs        map[string]map[string]string
 	// stops are the units systemd stops with a unit, when it stops.
 	stops map[string][]string
@@ -102,9 +103,10 @@ func (h *fakeHost) machine() Machine {
 		return []byte(out.String()), nil
 	}
 
-	stream := func(_ context.Context, _ io.Reader, stdout, _ io.Writer, name string, args ...string) (int, error) {
+	stream := func(_ context.Context, _ io.Reader, stdout, stderr io.Writer, name string, args ...string) (int, error) {
 		h.calls = append(h.calls, strings.Join(append([]string{name}, args...), " "))
 		_, _ = io.WriteString(stdout, h.idleOut)
+		_, _ = io.WriteString(stderr, h.idleErr)
 
 		return h.idleCode, nil
 	}
@@ -478,6 +480,31 @@ func TestTickAsksTheIdleCommand(t *testing.T) {
 	h.idleCode, h.idleOut = 0, ""
 
 	if decision, _ := h.machine().Tick(context.Background(), demo, false); decision.Action != Pause {
+		t.Errorf("decision %+v", decision)
+	}
+}
+
+func TestTickSaysWhyTheIdleCommandFailedWithoutOutput(t *testing.T) {
+	h := newFakeHost(t)
+	h.enable(t, `{"containers": ["demo-horizon"], "after": "15min", "idle_command": {"container": "demo-horizon", "command": "gosu docker php artisan podman:idle"}, "visits": "VISITS"}`)
+	h.idleCode, h.idleErr = 1, "error: failed switching to \"docker\": operation not permitted\n"
+
+	decision, err := h.machine().Tick(context.Background(), demo, false)
+	if err != nil || decision.Action != Keep || decision.Reason != `work in progress: it exited with 1: error: failed switching to "docker": operation not permitted` {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	// What the command prints on stdout stays the reason...
+	h.idleOut = "2 jobs are waiting on the default queue\n"
+
+	if decision, _ := h.machine().Tick(context.Background(), demo, false); decision.Reason != "work in progress: 2 jobs are waiting on the default queue" {
+		t.Errorf("decision %+v", decision)
+	}
+
+	// Without either, it's the exit code...
+	h.idleOut, h.idleErr = "", ""
+
+	if decision, _ := h.machine().Tick(context.Background(), demo, false); decision.Reason != "work in progress: it exited with 1" {
 		t.Errorf("decision %+v", decision)
 	}
 }
