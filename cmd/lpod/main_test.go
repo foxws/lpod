@@ -143,8 +143,7 @@ func TestAsAppCommand(t *testing.T) {
 		{[]string{"demo", "timers", "run", "backup", "--json"}, []string{"_app", "timers", "run", "backup", "--json", "--", "demo"}},
 		{[]string{"demo", "timers", "remove", "--json"}, []string{"_app", "timers", "remove", "--json", "--", "demo"}},
 		{[]string{"run", "timers", "--json"}, []string{"_app", "timers", "--json", "--", "run"}},
-		{[]string{"demo", "routes", "--json"}, []string{"_app", "routes", "demo", "--json"}},
-		{[]string{"demo", "routes", "remove", "--json"}, nil},
+		{[]string{"demo", "routes", "--json"}, []string{"_app", "routes", "--json", "--", "demo"}},
 		{[]string{"demo", "logs"}, nil},
 		{[]string{"demo", "restart", "--json"}, []string{"_app", "restart", "demo", "--json"}},
 		{[]string{"demo", "up", "--no-block", "--json"}, []string{"_app", "up", "demo", "--no-block", "--json"}},
@@ -168,7 +167,10 @@ func TestAsAppCommand(t *testing.T) {
 		{[]string{"pods", "ondemand", "status", "--json"}, []string{"_app", "ondemand", "status", "pods", "--json"}},
 		{[]string{"shop", "ondemand", "--json"}, nil},
 		{[]string{"shop", "ondemand", "enable", "--port", "8080", "--json"}, nil},
-		{[]string{"shop", "ondemand", "disable", "--json"}, nil},
+		{[]string{"shop", "ondemand", "disable", "--json"}, []string{"_app", "ondemand", "disable", "shop", "--json"}},
+		{[]string{"demo", "routes", "remove", "--json"}, []string{"_app", "routes", "remove", "--json", "--", "demo"}},
+		{[]string{"set", "routes", "--json"}, []string{"_app", "routes", "--json", "--", "set"}},
+		{[]string{"demo", "routes", "set", "--stdin", "--json"}, nil},
 		{[]string{"shop", "ondemand", "status"}, nil},
 	}
 
