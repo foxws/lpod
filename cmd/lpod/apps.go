@@ -26,9 +26,9 @@ import (
 // application is named "_app", since a name starts with a letter or digit.
 const appCommand = "_app"
 
-// appActions are the actions of "lpod APP ACTION --json" lpod answers in
-// Go, with their subcommands that are still the bash script's, such as
-// "lpod APP files write". The other actions are the bash script's too.
+// appActions are the actions of "lpod APP ACTION --json", with the
+// subcommands lpod no longer has, such as "lpod APP routes set" of lpod
+// 4.3, which are unknown commands instead of arguments of the action.
 var appActions = map[string][]string{
 	"status":   nil,
 	"files":    nil,
@@ -49,7 +49,8 @@ var appActions = map[string][]string{
 // appSubcommands are the actions lpod answers in Go only with one of their
 // subcommands, which comes before APP in the hidden command, such as "lpod
 // demo ondemand status --json" as "lpod _app ondemand status demo --json".
-// The action's other subcommands are the bash script's.
+// The action's other subcommands, such as "ondemand enable" of lpod 4.3,
+// are unknown commands.
 var appSubcommands = map[string][]string{
 	"ondemand": {"status", "disable"},
 }
@@ -68,14 +69,11 @@ var subcommandsFirst = map[string][]string{
 }
 
 // listingNames are the listings an application may be named like, as in
-// "lpod pods status --json" for Pods' own application, as the bash script
-// has them.
+// "lpod pods status --json" for Pods' own application.
 var listingNames = []string{"containers", "images", "volumes", "networks", "journal", "events", "settings", "pods"}
 
 // hostCommands are lpod's commands of one host resource, such as "lpod
-// volume rm NAME --json". The bash script never reads them as an
-// application, even the ones lpod doesn't answer in Go yet, such as "lpod
-// proxy".
+// volume rm NAME --json", which are never read as an application.
 var hostCommands = []string{"container", "image", "volume", "network", "quadlet", "proxy"}
 
 // asAppCommand returns args as the hidden application command when they're
@@ -311,9 +309,10 @@ var errSecretUsage = errors.New("Usage: lpod APP secret add NAME --type env|moun
 // TARGET --json".
 func newAppSecret() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "secret APP --json",
-		Short: "Give an application's main container a secret",
-		RunE:  func(*cobra.Command, []string) error { return errSecretUsage },
+		Use:         "secret APP --json",
+		Short:       "Give an application's main container a secret",
+		Annotations: map[string]string{groupOnly: "true"},
+		RunE:        func(*cobra.Command, []string) error { return errSecretUsage },
 	}
 
 	command.Flags().Bool("json", false, "print the result as JSON")

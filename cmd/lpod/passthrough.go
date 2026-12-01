@@ -47,8 +47,8 @@ type passThrough struct {
 	command []string
 }
 
-// passThroughs are the bash script's words before a service's name, which
-// hand the rest of the line to podman quadlet or systemd.
+// passThroughs are lpod's commands that hand the rest of the line to podman
+// quadlet or systemd.
 var passThroughs = []passThrough{
 	{"install", "Install Quadlet files, as podman quadlet install does", []string{"podman", "quadlet", "install"}},
 	{"remove", "Remove Quadlets, as podman quadlet rm does", []string{"podman", "quadlet", "rm"}},

@@ -21,9 +21,10 @@ import (
 // container.
 func newAppMount() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "mount read|write|rename|remove",
-		Short: "Read and write files in the folders an application's container bind-mounts",
-		Args:  cobra.NoArgs,
+		Use:         "mount read|write|rename|remove",
+		Short:       "Read and write files in the folders an application's container bind-mounts",
+		Annotations: map[string]string{groupOnly: "true"},
+		Args:        cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			return errors.New("Usage: lpod APP mount read|write|rename|remove PATH... [--container NAME] --json") //nolint:staticcheck // printed as it is
 		},

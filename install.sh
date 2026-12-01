@@ -13,10 +13,11 @@
 # isn't released yet (e.g. v4.4.0-rc.4), and LPOD_INSTALL_DIR changes where
 # lpod goes (default ~/.local/bin, or /usr/local/bin as root).
 #
-# lpod runs on amd64 and arm64. A release installs the Go binary as lpod and
-# the bash script next to it as lpod.sh, which the binary hands the commands
-# it doesn't implement yet to. A release before v4.3.0 has no binaries, so
-# the bash script is lpod itself...
+# lpod runs on amd64 and arm64, and a release installs its Go binary as
+# lpod. Older releases, which LPOD_VERSION can still pin, also have the bash
+# script: v4.3.0 up to v4.4.0-rc.4 install it next to the binary as lpod.sh,
+# which the binary hands the commands it doesn't implement to, and a release
+# before v4.3.0 has no binaries, so the bash script is lpod itself...
 #
 # Everything runs from "main" on the last line, so a download cut off
 # halfway through "curl | bash" never runs a partial script...
@@ -25,7 +26,6 @@ set -euo pipefail
 
 REPOSITORY="https://github.com/foxws/lpod"
 VERSION="${LPOD_VERSION:-latest}"
-FILES=(lpod)
 
 if [ "$(id -u)" -eq 0 ]; then
     INSTALL_DIR="${LPOD_INSTALL_DIR:-/usr/local/bin}"
@@ -114,6 +114,14 @@ function verify {
     fi
 }
 
+# Whether the release's SUMS lists NAME, so NAME is part of it...
+function in_release {
+    local NAME="$1"
+    local SUMS="$2"
+
+    [ -s "$SUMS" ] && awk -v name="$NAME" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$SUMS"
+}
+
 # Warns about what commonly keeps rootless Quadlet services from working...
 function check_podman {
     if ! command -v podman >/dev/null 2>&1; then
@@ -162,35 +170,50 @@ function do_install {
     # download or checksum leaves a working install as it was...
     fetch SHA256SUMS "${STAGING}/SHA256SUMS" 2>/dev/null || rm -f "${STAGING}/SHA256SUMS"
 
-    for NAME in "${FILES[@]}"; do
-        fetch "$NAME" "${STAGING}/${NAME}" || fail "Could not download ${NAME} (${VERSION})."
-        verify "$NAME" "${STAGING}/${NAME}" "${STAGING}/SHA256SUMS"
-    done
+    if [ ! -s "${STAGING}/SHA256SUMS" ]; then
+        fail "Could not download SHA256SUMS of ${VERSION}, so lpod can't be verified. Nothing was installed. Releases before v2.2.0 have none."
+    fi
 
-    # The Go binary, which a release before v4.3.0 doesn't have. Without
-    # it, the bash script is lpod...
-    local BINARY
+    # The Go binary, and the bash script of an older release: what the
+    # release's SHA256SUMS lists is part of it, and has to download...
+    local BINARY SCRIPT=""
     BINARY="$(binary_name)"
 
-    if fetch "$BINARY" "${STAGING}/${BINARY}" 2>/dev/null; then
-        verify "$BINARY" "${STAGING}/${BINARY}" "${STAGING}/SHA256SUMS"
-    else
+    for NAME in "$BINARY" lpod; do
+        if ! in_release "$NAME" "${STAGING}/SHA256SUMS"; then
+            continue
+        fi
+
+        fetch "$NAME" "${STAGING}/${NAME}" || fail "Could not download ${NAME} (${VERSION})."
+        verify "$NAME" "${STAGING}/${NAME}" "${STAGING}/SHA256SUMS"
+        chmod +x "${STAGING}/${NAME}"
+    done
+
+    if [ -f "${STAGING}/lpod" ]; then
+        SCRIPT="${STAGING}/lpod"
+    fi
+
+    if [ ! -f "${STAGING}/${BINARY}" ]; then
+        if [ -z "$SCRIPT" ]; then
+            fail "${VERSION} has neither ${BINARY} nor the bash script lpod. Nothing was installed."
+        fi
+
         info "${VERSION} has no ${BINARY}, so lpod is the bash script."
         BINARY=""
     fi
 
     mkdir -p "$INSTALL_DIR"
-    chmod +x "${STAGING}/lpod"
 
-    if [ -n "$BINARY" ]; then
-        chmod +x "${STAGING}/${BINARY}"
-
+    if [ -n "$BINARY" ] && [ -n "$SCRIPT" ]; then
         # The script goes first, so the new binary finds it as soon as it
         # replaces the old lpod...
-        mv "${STAGING}/lpod" "${INSTALL_DIR}/lpod.sh"
+        mv "$SCRIPT" "${INSTALL_DIR}/lpod.sh"
         mv "${STAGING}/${BINARY}" "${INSTALL_DIR}/lpod"
+    elif [ -n "$BINARY" ]; then
+        mv "${STAGING}/${BINARY}" "${INSTALL_DIR}/lpod"
+        rm -f "${INSTALL_DIR}/lpod.sh"
     else
-        mv "${STAGING}/lpod" "${INSTALL_DIR}/lpod"
+        mv "$SCRIPT" "${INSTALL_DIR}/lpod"
         rm -f "${INSTALL_DIR}/lpod.sh"
     fi
 
@@ -211,8 +234,7 @@ function do_install {
     esac
 
     # The "lpod-idle@" timers of releases before v3 run "lpod idle", which
-    # v4 no longer has. "lpod APP ondemand enable" writes an app's idle check
-    # now...
+    # v4 no longer has...
     local UNIT
 
     for UNIT in "${SYSTEMD_UNIT_PATH}"/timers.target.wants/lpod-idle@*.timer; do
@@ -258,7 +280,7 @@ function do_uninstall {
         "${SYSTEMCTL_CMD[@]}" daemon-reload
     fi
 
-    for NAME in "${FILES[@]}" lpod.sh lpod-setup; do
+    for NAME in lpod lpod.sh lpod-setup; do
         rm -f "${INSTALL_DIR:?}/${NAME}"
     done
 

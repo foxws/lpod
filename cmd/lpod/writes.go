@@ -23,10 +23,9 @@ import (
 // newRemove returns "lpod KIND rm NAME --json", which runs remove.
 func newRemove(kind string, remove func(context.Context, podman.Client, string) error) *cobra.Command {
 	command := &cobra.Command{
-		Use:         "rm NAME --json",
-		Short:       "Remove a " + kind,
-		Args:        cobra.ExactArgs(1),
-		Annotations: map[string]string{jsonOnly: "true", takesArgs: "true"},
+		Use:   "rm NAME --json",
+		Short: "Remove a " + kind,
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			podmanClient, _ := clients()
 
@@ -50,7 +49,7 @@ func newGroup(name, short, usage string, subcommands ...*cobra.Command) *cobra.C
 		Use:         name,
 		Short:       short,
 		Args:        cobra.NoArgs,
-		Annotations: map[string]string{jsonOnly: "true"},
+		Annotations: map[string]string{groupOnly: "true"},
 		RunE: func(*cobra.Command, []string) error {
 			return errors.New(usage)
 		},
@@ -74,10 +73,9 @@ func newVolumeExport() *cobra.Command {
 	var stop bool
 
 	command := &cobra.Command{
-		Use:         "export NAME --json",
-		Short:       "Write a volume's contents to stdout as a tar archive",
-		Args:        cobra.ExactArgs(1),
-		Annotations: map[string]string{jsonOnly: "true", takesArgs: "true"},
+		Use:   "export NAME --json",
+		Short: "Write a volume's contents to stdout as a tar archive",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// A signal stops the export, and the applications it stopped
 			// still start again...
@@ -152,10 +150,9 @@ func newSecret() *cobra.Command {
 	}
 
 	create := &cobra.Command{
-		Use:         "create NAME --stdin",
-		Short:       "Create a secret from stdin, so its value never shows in the arguments",
-		Args:        cobra.ExactArgs(1),
-		Annotations: map[string]string{takesArgs: "true"},
+		Use:   "create NAME --stdin",
+		Short: "Create a secret from stdin, so its value never shows in the arguments",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			podmanClient, _ := clients()
 
@@ -173,10 +170,9 @@ func newSecret() *cobra.Command {
 	create.Flags().BoolVar(&options.Replace, "replace", false, "replace a secret of that name")
 
 	remove := &cobra.Command{
-		Use:         "rm NAME",
-		Short:       "Remove a secret",
-		Args:        cobra.ExactArgs(1),
-		Annotations: map[string]string{takesArgs: "true"},
+		Use:   "rm NAME",
+		Short: "Remove a secret",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			podmanClient, _ := clients()
 
@@ -211,10 +207,9 @@ func newSettingsSet() *cobra.Command {
 	var autoUpdate, schedule, rollback, linger string
 
 	command := &cobra.Command{
-		Use:         "set --json",
-		Short:       "Change when auto-update runs, whether it rolls back, and lingering",
-		Args:        cobra.NoArgs,
-		Annotations: map[string]string{jsonOnly: "true"},
+		Use:   "set --json",
+		Short: "Change when auto-update runs, whether it rolls back, and lingering",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			options := settings.Options{Schedule: schedule}
 

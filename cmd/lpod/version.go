@@ -16,7 +16,7 @@ func newVersion() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "version",
 		Short: "Print the versions of lpod, Podman and systemd",
-		// The bash script took any arguments after "version"...
+		// lpod 4.3's bash script took any arguments after "version"...
 		Args:               cobra.ArbitraryArgs,
 		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 		RunE: func(cmd *cobra.Command, _ []string) error {

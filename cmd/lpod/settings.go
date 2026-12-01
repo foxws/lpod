@@ -11,10 +11,9 @@ import (
 // --json" under it.
 func newSettings() *cobra.Command {
 	command := &cobra.Command{
-		Use:         "settings --json",
-		Short:       "Show when auto-update runs, whether it rolls back, lingering and the Quadlet directory",
-		Args:        cobra.NoArgs,
-		Annotations: map[string]string{jsonOnly: "true"},
+		Use:   "settings --json",
+		Short: "Show when auto-update runs, whether it rolls back, lingering and the Quadlet directory",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, systemdClient := clients()
 			machine := settings.System(systemdClient, rootful(), username)

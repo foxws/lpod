@@ -15,10 +15,9 @@ func newAutoUpdate() *cobra.Command {
 	var dryRun bool
 
 	command := &cobra.Command{
-		Use:         "auto-update --dry-run --json",
-		Short:       "Ask the registries which containers have a newer image, for lpod images",
-		Args:        cobra.NoArgs,
-		Annotations: map[string]string{jsonOnly: "true"},
+		Use:   "auto-update --dry-run --json",
+		Short: "Ask the registries which containers have a newer image, for lpod images",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// The updates themselves are for podman-auto-update.timer, or for
 			// "lpod APP redeploy"...

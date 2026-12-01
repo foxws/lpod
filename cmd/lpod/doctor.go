@@ -7,7 +7,6 @@ import (
 
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/doctor"
-	"github.com/foxws/lpod/internal/handoff"
 )
 
 // newDoctor returns "lpod doctor [--json]".
@@ -26,14 +25,7 @@ func newDoctor() *cobra.Command {
 				return err
 			}
 
-			// The bash script lpod hands commands to only needs jq while
-			// it's there...
-			script := ""
-			if executable, err := os.Executable(); err == nil {
-				script, _ = handoff.ScriptPath(executable, os.Getenv)
-			}
-
-			report := doctor.Check(cmd.Context(), doctor.System(podmanClient, systemdClient, name, script), version)
+			report := doctor.Check(cmd.Context(), doctor.System(podmanClient, systemdClient, name), version)
 
 			if asJSON {
 				err = contract.Write(cmd.OutOrStdout(), report)

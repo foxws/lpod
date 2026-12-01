@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -16,6 +17,10 @@ import (
 // containerCommand is the hidden command "lpod container NAME ACTION
 // --json" runs as, such as "lpod _container inspect --json -- NAME".
 const containerCommand = "_container"
+
+// errContainerUsage is what "lpod container" says without one of
+// containerActions and --json.
+var errContainerUsage = errors.New("Usage: lpod container NAME inspect|logs|stats|start|stop|restart|exec ... --json") //nolint:staticcheck // printed as it is
 
 // containerActions are the actions of "lpod container NAME ACTION --json",
 // which lpod answers in Go.

@@ -11,20 +11,18 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# The lpod to test: LPOD_UNDER_TEST, a Go build with lpod.sh next to it, or
-# else one built here from the checkout. The bash script answers only what
-# the binary hands it, so it isn't tested on its own. The tests run lpod
-# from another directory, so a relative path is made absolute...
+# The lpod to test: LPOD_UNDER_TEST, a build of lpod, or else one built
+# here from the checkout. The tests run lpod from another directory, so a
+# relative path is made absolute...
 if [ -z "${LPOD_UNDER_TEST:-}" ]; then
     mkdir -p "${WORK}/bin"
 
     if ! (cd "$ROOT" && CGO_ENABLED=0 go build -o "${WORK}/bin/lpod" ./cmd/lpod); then
-        echo "Couldn't build lpod. Install Go, or set LPOD_UNDER_TEST to a build with lpod.sh next to it." >&2
+        echo "Couldn't build lpod. Install Go, or set LPOD_UNDER_TEST to a build of lpod." >&2
 
         exit 1
     fi
 
-    cp "${ROOT}/bin/lpod" "${WORK}/bin/lpod.sh"
     LPOD_UNDER_TEST="${WORK}/bin/lpod"
 fi
 
@@ -33,7 +31,6 @@ LPOD="$(realpath -s "$LPOD_UNDER_TEST")"
 export PATH="${ROOT}/tests/stubs:${PATH}"
 export LPOD_PODMAN_BINARY="${ROOT}/tests/stubs/podman"
 export LPOD_QUADLET_BINARY="${ROOT}/tests/stubs/quadlet"
-export LPOD_SOCKET_PROXYD_BINARY="${ROOT}/tests/stubs/systemd-socket-proxyd"
 export HOME="${WORK}/home"
 export XDG_CACHE_HOME="${WORK}/cache"
 export XDG_CONFIG_HOME="${WORK}/config"
@@ -162,18 +159,6 @@ function add_quadlet {
         '. + [{Name: $name, UnitName: $unit, Path: "@QUADLETS@/\($name)", Status: "inactive/dead", App: $app}]' \
         "${LPOD_TEST_HOST}/quadlet-list.json" > "${WORK}/quadlet-list.json"
     mv "${WORK}/quadlet-list.json" "${LPOD_TEST_HOST}/quadlet-list.json"
-}
-
-# Checks that the file ACTUAL is the same as tests/golden/GOLDEN, where
-# @STUBS@ stands for the stand-ins' directory...
-function matches_golden {
-    local GOLDEN="${ROOT}/tests/golden/$1" ACTUAL="$2"
-
-    if diff -u <(sed "s|@STUBS@|${ROOT}/tests/stubs|g" "$GOLDEN") "$ACTUAL" > "${WORK}/golden.diff" 2>&1; then
-        pass
-    else
-        fail "${ACTUAL} isn't tests/golden/${1}: $(cat "${WORK}/golden.diff")"
-    fi
 }
 
 # Forgets the calls so far, to count those of the next command only...
@@ -551,7 +536,7 @@ export XDG_RUNTIME_DIR="${WORK}/runtime"
 test_case "doctor"
 lpod_status doctor --json
 exited_with 0
-check '["podman", "cgroups", "storage", "jq", "git", "systemd", "failed-services"] - [.checks[].id] == []'
+check '["podman", "cgroups", "storage", "git", "systemd", "failed-services"] - [.checks[].id] == []'
 check 'first(.checks[] | select(.id == "podman")) == {"id": "podman", "status": "ok", "message": "Podman 6.2.0 with Quadlet", "fix": ""}'
 check 'first(.checks[] | select(.id == "storage")) | .status == "ok" and .message == "Podman stores images with the overlay driver"'
 check 'first(.checks[] | select(.id == "failed-services")) | .status == "ok" and .message == "No applications'"'"' services have failed (1 other unit(s) failed: app-nvidia\\x2dsettings\\x2dload@autostart.service)"'
@@ -1607,37 +1592,31 @@ function add_shop {
 }
 
 UNIT_DIR="${XDG_CONFIG_HOME}/systemd/user"
-# The idle command is taken as it is, so its $HOME isn't expanded here...
-# shellcheck disable=SC2016
-SHOP_ONDEMAND=(--port 8080 --app-port 8000 --listen 127.0.0.1 --idle-timeout 15min
-    --worker shop-queue --idle-container shop-queue --idle-user www-data
-    --idle-command 'php artisan app:idle --max=50% $HOME "quoted" back\slash'
-    --schedule shop-cron --schedule-at '*:00' --schedule-at 00:00
-    --schedule-env 'APP_COMMAND=php artisan schedule:run --pct=50%' --schedule-env 'NOTE=say "hi" \o/')
 
-test_case "APP ondemand enable writes the socket, proxy, idle check, scheduler and drop-ins, escaped for systemd"
-add_shop
-lpod shop ondemand enable "${SHOP_ONDEMAND[@]}" --json && check '.ok'
+# Puts shop on demand as lpod 4.3's "ondemand enable" did, from the units it
+# wrote (tests/ondemand), with its socket listening...
+function add_shop_ondemand {
+    local FILE
 
-for UNIT in shop-ondemand.socket shop-ondemand.service shop-idle.service shop-idle.timer shop-cron.timer; do
-    matches_golden "ondemand/full/${UNIT}" "${UNIT_DIR}/${UNIT}"
-done
+    add_shop
 
-for DROPIN in shop.container.d shop-cron.container.d; do
-    matches_golden "ondemand/full/${DROPIN}/lpod-ondemand.conf" "${LPOD_TEST_HOST}/quadlets/${DROPIN}/lpod-ondemand.conf"
-done
+    for FILE in shop-ondemand.socket shop-ondemand.service shop-idle.service shop-idle.timer shop-cron.timer; do
+        sed "s|@STUBS@|${ROOT}/tests/stubs|g" "${ROOT}/tests/ondemand/${FILE}" > "${UNIT_DIR}/${FILE}"
+    done
 
-holds "the units weren't stopped, enabled and started in that order" test "$(grep -E '^systemctl --user (daemon-reload|stop|enable|start)' "$LPOD_TEST_LOG")" == "systemctl --user daemon-reload
-systemctl --user stop shop.service shop-db.service shop-queue.service shop-cron.service
-systemctl --user enable shop-ondemand.socket
-systemctl --user start shop-ondemand.socket
-systemctl --user start shop-idle.timer shop-cron.timer"
+    for FILE in shop.container.d shop-cron.container.d; do
+        mkdir -p "${LPOD_TEST_HOST}/quadlets/${FILE}"
+        sed "s|@STUBS@|${ROOT}/tests/stubs|g" "${ROOT}/tests/ondemand/${FILE}/lpod-ondemand.conf" > "${LPOD_TEST_HOST}/quadlets/${FILE}/lpod-ondemand.conf"
+    done
+
+    "${ROOT}/tests/stubs/systemctl" --user start shop-ondemand.socket
+}
 
 test_case "APP ondemand status shows the settings it was enabled with, and whether the socket listens and the app is awake"
 add_shop
 lpod shop ondemand status --json
 check '.ondemand | .enabled == false and .listening == false and .workers == [] and .schedule == null'
-lpod shop ondemand enable "${SHOP_ONDEMAND[@]}" --json
+add_shop_ondemand
 lpod shop ondemand status --json
 check '.ondemand | .enabled and .listening and (.awake | not) and .port == 8080 and .local_port == 18080 and .app_port == 8000 and .listen == "127.0.0.1" and .idle_timeout == "15min"'
 # shellcheck disable=SC2016
@@ -1660,36 +1639,8 @@ calls "systemctl --user show --property=Id,ActiveState --timestamp=unix -- shop.
 calls_like "^systemctl" 1
 calls_like "^podman (ps|stats)" 0
 
-test_case "APP ondemand enable without workers or a schedule, for a pod, on every address or one IPv6 address"
-add_quadlet media.pod media $'[Pod]\nPublishPort=9000:80' media-pod.service
-add_quadlet media-app.container media $'[Container]\nImage=docker.io/library/nginx:1\nPod=media.pod'
-lpod media ondemand enable --port 9000 --app-port 80 --json && check '.ok'
-matches_golden ondemand/minimal/media-ondemand.socket "${UNIT_DIR}/media-ondemand.socket"
-matches_golden ondemand/minimal/media-ondemand.service "${UNIT_DIR}/media-ondemand.service"
-matches_golden ondemand/minimal/media.pod.d/lpod-ondemand.conf "${LPOD_TEST_HOST}/quadlets/media.pod.d/lpod-ondemand.conf"
-holds "an idle check was written without workers" test ! -e "${UNIT_DIR}/media-idle.service"
-holds "the proxy wants workers it doesn't have" test "$(grep -c '^Wants=' "${UNIT_DIR}/media-ondemand.service")" -eq 0
-calls_like "^systemctl --user start .*timer" 0
-lpod media ondemand enable --port 9000 --app-port 80 --listen ::1 --json
-holds "the socket doesn't listen on [::1]:9000" grep -qx 'ListenStream=\[::1\]:9000' "${UNIT_DIR}/media-ondemand.socket"
-
-test_case "APP ondemand enable again replaces what the last enable wrote"
-add_shop
-lpod shop ondemand enable "${SHOP_ONDEMAND[@]}" --json
-forget_calls
-lpod shop ondemand enable --port 8081 --app-port 8000 --json && check '.ok'
-calls "systemctl --user disable --now shop-ondemand.socket" 1
-
-for FILE in "${UNIT_DIR}/shop-idle.service" "${UNIT_DIR}/shop-idle.timer" "${UNIT_DIR}/shop-cron.timer" "${LPOD_TEST_HOST}/quadlets/shop-cron.container.d"; do
-    holds "${FILE} is still there" test ! -e "$FILE"
-done
-
-holds "the socket doesn't listen on 8081" grep -qx 'ListenStream=8081' "${UNIT_DIR}/shop-ondemand.socket"
-holds "the main drop-in doesn't publish 18081" grep -qx 'PublishPort=127.0.0.1:18081:8000' "${LPOD_TEST_HOST}/quadlets/shop.container.d/lpod-ondemand.conf"
-
 test_case "APP ondemand disable removes what enable wrote, and restarts the app and its workers"
-add_shop
-lpod shop ondemand enable "${SHOP_ONDEMAND[@]}" --json
+add_shop_ondemand
 forget_calls
 lpod shop ondemand disable --json && check '.ok'
 
@@ -1707,58 +1658,11 @@ exited_with 1
 said "shop isn't on-demand."
 
 test_case "APP ondemand disable leaves drop-ins it didn't write"
-add_shop
-lpod shop ondemand enable "${SHOP_ONDEMAND[@]}" --json
+add_shop_ondemand
 printf '[Container]\nMemory=1g\n' > "${LPOD_TEST_HOST}/quadlets/shop.container.d/memory.conf"
 lpod shop ondemand disable --json
 holds "memory.conf was removed" test -f "${LPOD_TEST_HOST}/quadlets/shop.container.d/memory.conf"
 holds "lpod-ondemand.conf is still there" test ! -e "${LPOD_TEST_HOST}/quadlets/shop.container.d/lpod-ondemand.conf"
-
-test_case "APP ondemand enable refuses settings it can't write, and writes nothing"
-add_shop
-add_quadlet kubed.kube kubed $'[Kube]\nYaml=kubed.yaml'
-
-while IFS= read -r ARGS; do
-    eval "ENABLE=(${ARGS})"
-    lpod_status "${ENABLE[@]}" --json
-    exited_with 1
-done <<'EOF'
-shop ondemand enable --app-port 8000
-shop ondemand enable --port 8080
-shop ondemand enable --port 0 --app-port 8000
-shop ondemand enable --port 65536 --app-port 8000
-shop ondemand enable --port 8080x --app-port 8000
-shop ondemand enable --port 60000 --app-port 8000
-shop ondemand enable --port 8080 --app-port 8000 --listen localhost
-shop ondemand enable --port 8080 --app-port 8000 --idle-timeout "5 min"
-shop ondemand enable --port 8080 --app-port 8000 --idle-timeout never
-shop ondemand enable --port 8080 --app-port 8000 --idle-container shop-queue --idle-command true
-shop ondemand enable --port 8080 --app-port 8000 --worker shop-queue --idle-container shop-queue
-shop ondemand enable --port 8080 --app-port 8000 --worker shop-queue --idle-user www-data
-shop ondemand enable --port 8080 --app-port 8000 --worker shop-queue --idle-container shop-queue --idle-command true --idle-user "root;id"
-shop ondemand enable --port 8080 --app-port 8000 --worker shop-queue --idle-container shop-queue --idle-command $'true\nid'
-shop ondemand enable --port 8080 --app-port 8000 --schedule-at 00:00
-shop ondemand enable --port 8080 --app-port 8000 --schedule shop-cron
-shop ondemand enable --port 8080 --app-port 8000 --schedule shop-cron --schedule-at 24:00
-shop ondemand enable --port 8080 --app-port 8000 --schedule shop-cron --schedule-at 1:00
-shop ondemand enable --port 8080 --app-port 8000 --schedule shop-cron --schedule-at 00:00 --schedule-env 1X=a
-shop ondemand enable --port 8080 --app-port 8000 --schedule shop-cron --schedule-at 00:00 --schedule-env 'X=$HOME'
-shop ondemand enable --port 8080 --app-port 8000 --schedule shop-cron --schedule-at 00:00 --schedule-env $'X=a\nExecStart=id'
-shop ondemand enable --port 8080 --app-port 8000 --worker ghost
-shop ondemand enable --port 8080 --app-port 8000 --worker shop
-shop ondemand enable --port 8080 --app-port 8000 --worker shop-cron --schedule shop-cron --schedule-at 00:00
-shop ondemand enable --port 8080 --app-port 8000 --schedule shop --schedule-at 00:00
-shop ondemand enable --port 8080 --app-port 8000 --force
-kubed ondemand enable --port 8080 --app-port 8000
-EOF
-
-said "On-demand needs a container or pod as the main unit, and kubed's is a kube."
-holds "a refused enable wrote units" test -z "$(find "$UNIT_DIR" -name 'shop-*' -o -name 'kubed-*')"
-holds "a refused enable wrote drop-ins" test -z "$(find "${LPOD_TEST_HOST}/quadlets" -name '*.d')"
-calls_like "^systemctl --user (daemon-reload|enable|start)" 0
-
-# Untrusted input (#53, #55): names, Quadlet values, repositories and .env
-# files come from users and Git repositories...
 
 test_case "names that could be options or paths are refused before podman runs"
 
@@ -1901,13 +1805,6 @@ calls "systemctl --user try-restart -- podman-auto-update.timer" 1
 lpod settings set --schedule daily --auto-update off --json && check '.ok'
 calls_like "try-restart" 1
 
-test_case "a Secret= name in a Quadlet is refused before it becomes an argument"
-add_quadlet evil.container "" $'[Container]\nImage=docker.io/library/alpine:3\nSecret=--all,type=env,target=TOKEN'
-lpod_status evil secrets < /dev/null
-exited_with 1
-said "Invalid name: --all."
-calls_like "^podman secret" 0
-
 test_case "a ServiceName= that starts with - never reaches systemctl as an option"
 add_quadlet evil.container "" $'[Container]\nImage=docker.io/library/alpine:3\n[Service]\nServiceName=--host=evil' "--host=evil.service"
 lpod apps --json
@@ -1983,26 +1880,6 @@ for DIRECTORY in linked linked/apps nested/demo; do
     said "${DIRECTORY} is not a directory in the repository."
 done
 
-test_case ".env is read as text, and only for the settings lpod uses"
-cat > "${HOME}/.env" <<'EOF'
-$(touch pwned)
-APP_USER=$(touch pwned)
-LPOD_PODMAN_BINARY=/bin/false
-export APP_URL="https://demo.test" # the site
-APP_PORT=8443 # the proxy's port
-EOF
-lpod demo open
-calls "xdg-open https://demo.test:8443" 1
-lpod demo export-cert "${HOME}/demo.crt"
-calls "podman cp systemd-demo:/data/caddy/pki/authorities/local/root.crt ${HOME}/demo.crt" 1
-holds ".env ran a command" test ! -e "${HOME}/pwned"
-printf 'APP_URL=file:///etc/passwd\n' > "${HOME}/.env"
-lpod_status demo open
-exited_with 1
-said "Set APP_URL to an http:// or https:// address."
-calls_like "^xdg-open" 1
-rm -f "${HOME}/.env"
-
 test_case "proxy routes lists every application's routes, with the proxy's layout"
 PROXY_DIR="${HOME}/.config/pods-proxy"
 rm -rf "$PROXY_DIR"
@@ -2060,13 +1937,6 @@ lpod_status proxy settings --json
 exited_with 1
 said "lpod can't read the proxy's settings in its Caddyfile"
 rm -rf "$PROXY_DIR"
-
-test_case "the proxy only trusts forwarded headers behind another proxy"
-CADDYFILE="${HOME}/.config/pods-proxy/Caddyfile"
-lpod proxy settings set --stdin --json < <(echo '{"mode": "letsencrypt", "email": "admin@example.test"}') && check '.ok'
-holds "the letsencrypt mode trusts X-Forwarded-* headers" test "$(grep -c trusted_proxies "$CADDYFILE")" -eq 0
-lpod proxy settings set --stdin --json < <(echo '{"mode": "http"}') && check '.ok'
-holds "the http mode doesn't trust the proxy in front of it" grep -q "trusted_proxies static private_ranges" "$CADDYFILE"
 
 echo "${PASSED} passed, ${FAILED} failed"
 

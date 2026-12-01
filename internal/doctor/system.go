@@ -9,13 +9,8 @@ import (
 	"github.com/foxws/lpod/internal/systemd"
 )
 
-// System is the Machine lpod runs on, as username, with the bash script at
-// script, when it's there.
-func System(podmanClient podman.Client, systemdClient systemd.Client, username, script string) Machine {
-	if _, err := os.Stat(script); err != nil {
-		script = ""
-	}
-
+// System is the Machine lpod runs on, as username.
+func System(podmanClient podman.Client, systemdClient systemd.Client, username string) Machine {
 	return Machine{
 		Podman:   podmanClient,
 		Systemd:  systemdClient,
@@ -42,6 +37,5 @@ func System(podmanClient podman.Client, systemdClient systemd.Client, username, 
 
 			return int(stat.Uid), true
 		},
-		Script: script,
 	}
 }
