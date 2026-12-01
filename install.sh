@@ -10,12 +10,12 @@
 #   curl -fsSL https://github.com/foxws/lpod/releases/latest/download/install.sh | bash -s -- --uninstall
 #
 # LPOD_VERSION pins a release (e.g. v4.3.0), or a pre-release to try what
-# isn't released yet (e.g. v4.4.0-rc.4), and LPOD_INSTALL_DIR changes where
+# isn't released yet (e.g. v4.5.0-rc.1), and LPOD_INSTALL_DIR changes where
 # lpod goes (default ~/.local/bin, or /usr/local/bin as root).
 #
 # lpod runs on amd64 and arm64, and a release installs its Go binary as
 # lpod. Older releases, which LPOD_VERSION can still pin, also have the bash
-# script: v4.3.0 up to v4.4.0-rc.4 install it next to the binary as lpod.sh,
+# script: v4.3.0 up to v4.4.0 install it next to the binary as lpod.sh,
 # which the binary hands the commands it doesn't implement to, and a release
 # before v4.3.0 has no binaries, so the bash script is lpod itself...
 #

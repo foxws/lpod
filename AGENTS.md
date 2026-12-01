@@ -1,6 +1,6 @@
 # lpod
 
-lpod runs Podman Quadlet applications on a host. [Pods](https://github.com/foxws/pods) runs its `--json` commands over SSH, and people use the rest directly. It's a Go binary, rewritten from the ground up from a bash script as planned in [#59](https://github.com/foxws/lpod/issues/59). The bash script left in 4.4.0, and contract 2 follows in 5.0.0.
+lpod runs Podman Quadlet applications on a host. [Pods](https://github.com/foxws/pods) runs its `--json` commands over SSH, and people use the rest directly. It's a Go binary, rewritten from the ground up from a bash script as planned in [#59](https://github.com/foxws/lpod/issues/59). The bash script left in 4.5.0, and contract 2 follows in 5.0.0.
 
 ## Layout
 
