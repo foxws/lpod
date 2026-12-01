@@ -210,7 +210,16 @@ func (m Machine) Remove(ctx context.Context, app string) error {
 		return err
 	}
 
-	return m.Systemd.DaemonReload(ctx)
+	if err := m.Systemd.DaemonReload(ctx); err != nil {
+		return err
+	}
+
+	// systemd keeps a unit that failed, such as a wake, after its file
+	// went, until its failed state is cleared. One it doesn't know has
+	// nothing to clear...
+	_ = m.Systemd.ResetFailed(ctx, allUnits(app)...)
+
+	return nil
 }
 
 // Clear forgets what suspend paused for the application app, for "lpod APP
@@ -312,7 +321,24 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 	decision.At = host.Now
 
 	if err := m.act(ctx, app, decision); err != nil {
+		// The decision is the last one with why it failed, so status shows
+		// it, and what's paused stays paused, so the next visit wakes it
+		// again...
+		decision.Reason = map[Action]string{Pause: "couldn't pause them: ", Wake: "couldn't wake them: "}[decision.Action] + err.Error()
+		state.Last, state.LastAt = &decision, host.Now
+
+		if saveErr := state.Save(path); saveErr != nil {
+			return decision, errors.Join(err, saveErr)
+		}
+
 		return decision, err
+	}
+
+	// A wake that failed before, which left its unit failed, no longer
+	// matters once one works. A unit systemd doesn't know has nothing to
+	// clear...
+	if decision.Action == Wake {
+		_ = m.Systemd.ResetFailed(ctx, wakeUnit(app.Name))
 	}
 
 	if decision.Action != Pause {

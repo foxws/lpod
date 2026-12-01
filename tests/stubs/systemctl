@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A stand-in for systemctl: "show" prints the units in LPOD_TEST_HOST/units,
-# which start, restart, stop and kill change and is-active reads, --version
+# which start, restart, stop and kill change and is-active reads, a
+# "StartFails=dependency" line in one fails its start, --version
 # prints systemd 258, "list-units --failed" prints
 # LPOD_TEST_HOST/failed-units, and every other call succeeds. Every call is
 # logged to LPOD_TEST_LOG...
@@ -39,6 +40,18 @@ function set_state {
         fi
     done
 }
+
+# A start fails as systemd's does when a unit has a "StartFails=dependency"
+# line, which stands for a unit it Requires= that failed...
+if [[ "${ARGS[0]:-}" =~ ^(start|restart)$ ]]; then
+    for UNIT in "${ARGS[@]:1}"; do
+        if grep -qx 'StartFails=dependency' "$HOST/units/$UNIT" 2> /dev/null; then
+            echo "A dependency job for ${UNIT} failed. See 'journalctl -xe' for details." >&2
+
+            exit 1
+        fi
+    done
+fi
 
 # start, restart, stop and kill change the units' state, is-active
 # succeeds when one of the units is active, like systemctl, and --version

@@ -138,7 +138,7 @@ func TestCheckFindsProblems(t *testing.T) {
 	m := healthy(map[string]string{
 		"podman info --format json":                                                      `{"store": {"graphDriverName": "vfs"}}`,
 		"loginctl show-user --property=Linger --value -- blue":                           "no\n",
-		"systemctl --user list-units --failed --plain --no-legend --type=service,socket": "glance.service loaded failed failed Glance\ndemo-ondemand.socket loaded failed failed x\napp-nvidia.service loaded failed failed y\npodman-auto-update.service loaded failed failed z\n",
+		"systemctl --user list-units --failed --plain --no-legend --type=service,socket": "glance.service loaded failed failed Glance\ndemo-ondemand.socket loaded failed failed x\ndemo-suspend-wake.service loaded failed failed w\napp-nvidia.service loaded failed failed y\npodman-auto-update.service loaded failed failed z\n",
 	}, map[string]string{
 		"/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/cgroup.controllers": "cpu io\n",
 		"/etc/subgid": "someone:100000:65536\n",
@@ -156,7 +156,7 @@ func TestCheckFindsProblems(t *testing.T) {
 	for _, check := range report.Checks {
 		switch check.ID {
 		case "failed-services":
-			if check.Message != "These applications' services have failed: glance.service demo-ondemand.socket (1 other unit(s) failed: app-nvidia.service)" || check.Fix != "See why with: journalctl --user -u SERVICE -e" {
+			if check.Message != "These applications' services have failed: glance.service demo-ondemand.socket demo-suspend-wake.service (1 other unit(s) failed: app-nvidia.service)" || check.Fix != "See why with: journalctl --user -u SERVICE -e" {
 				t.Errorf("got %+v", check)
 			}
 		case "subids":

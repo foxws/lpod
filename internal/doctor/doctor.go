@@ -356,7 +356,7 @@ func ofApplication(unit string, quadlets []podman.Quadlet) bool {
 	for _, quadlet := range quadlets {
 		app := quadlet.Application()
 
-		if unit == quadlet.UnitName || contains([]string{app + "-ondemand.socket", app + "-ondemand.service", app + "-idle.service", app + "-suspend.service"}, unit) {
+		if unit == quadlet.UnitName || contains([]string{app + "-ondemand.socket", app + "-ondemand.service", app + "-idle.service", app + "-suspend.service", app + "-suspend-wake.service"}, unit) {
 			return true
 		}
 	}

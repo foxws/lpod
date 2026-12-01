@@ -1410,6 +1410,27 @@ calls_like "^systemctl --user start (-- )?demo-valkey.service$" 1
 lpod demo suspend status --json
 check '.suspend | .paused == [] and .paused_at == null and .last.action == "wake"'
 
+test_case "APP suspend wake that fails is the last decision, and names the units it needs that failed"
+lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+lpod demo suspend tick --json
+printf 'StartFails=dependency\nRequires=demo-build.service\n' >> "${LPOD_TEST_HOST}/units/demo-valkey.service"
+printf 'Id=demo-build.service\nActiveState=failed\nSubState=failed\nResult=exit-code\n' > "${LPOD_TEST_HOST}/units/demo-build.service"
+forget_calls
+lpod_status demo suspend wake --json
+exited_with 1
+said "A dependency job for demo-valkey.service failed"
+said "The units it needs that failed: demo-build.service (exit-code)"
+calls_like "^systemctl --user reset-failed" 0
+lpod demo suspend status --json
+check '.suspend | .paused == ["demo-valkey"] and .last.action == "wake" and .last.containers == ["demo-valkey"] and (.last.reason | startswith("couldn'"'"'t wake them: "))'
+keeps_contract suspend-status '.suspend'
+
+# Once a wake works, the wake unit's failed state goes...
+sed -i '/^StartFails=/d' "${LPOD_TEST_HOST}/units/demo-valkey.service"
+forget_calls
+lpod demo suspend wake --json && check '.action == "wake"'
+calls_like "^systemctl --user reset-failed (-- )?demo-suspend-wake.service$" 1
+
 test_case "APP suspend tick keeps what runs while there were visits"
 lpod demo suspend enable --stdin --json <<< "$SUSPEND"
 mkdir -p "${WORK}/visits" && : > "$VISITS"
@@ -1435,6 +1456,7 @@ forget_calls
 lpod demo suspend disable --json && check '.ok'
 calls_like "^systemctl --user start (-- )?demo-valkey.service$" 1
 calls_like "^systemctl --user disable --now (-- )?demo-suspend.timer demo-suspend.path$" 1
+calls_like "^systemctl --user reset-failed (-- )?demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path$" 1
 
 for UNIT in demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path; do
     holds "${UNIT} is still there" test ! -e "${SUSPEND_UNITS}/${UNIT}"
@@ -1451,6 +1473,7 @@ forget_calls
 lpod demo remove --json && check '.ok'
 calls_like "^systemctl --user disable --now (-- )?demo-suspend.timer demo-suspend.path$" 1
 calls_like "^systemctl --user start" 0
+calls_like "^systemctl --user reset-failed (-- )?demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path$" 1
 holds "demo-suspend.timer is still there" test ! -e "${SUSPEND_UNITS}/demo-suspend.timer"
 holds "the state is still there" test ! -e "$SUSPEND_STATE"
 

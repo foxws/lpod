@@ -3,6 +3,7 @@ package systemd
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -226,5 +227,55 @@ func TestUnitFileCommands(t *testing.T) {
 
 	if strings.Join(calls, "\n") != strings.Join(want, "\n") {
 		t.Errorf("ran\n%s", strings.Join(calls, "\n"))
+	}
+}
+
+func TestActNamesTheUnitsADependencyFailedFor(t *testing.T) {
+	shown := map[string]string{
+		"demo-horizon.service":      "Id=demo-horizon.service\nActiveState=inactive\nResult=success\nRequires=demo-build.service demo-db-volume.service\n",
+		"demo-build.service":        "Id=demo-build.service\nActiveState=failed\nResult=exit-code\nRequires=demo-cache-volume.service\n",
+		"demo-db-volume.service":    "Id=demo-db-volume.service\nActiveState=active\nResult=success\n",
+		"demo-cache-volume.service": "Id=demo-cache-volume.service\nActiveState=failed\nResult=timeout\n",
+	}
+
+	var calls []string
+
+	client := New(false, func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+
+		if args[1] == "start" {
+			return nil, errors.New("systemctl --user: A dependency job for demo-horizon.service failed. See 'journalctl -xe' for details.")
+		}
+
+		var out []string
+		for _, unit := range args[slices.Index(args, "--")+1:] {
+			out = append(out, shown[unit])
+		}
+
+		return []byte(strings.Join(out, "\n")), nil
+	})
+
+	err := client.Act(context.Background(), "start", true, "demo-horizon.service")
+	want := "systemctl --user: A dependency job for demo-horizon.service failed. See 'journalctl -xe' for details. The units it needs that failed: demo-build.service (exit-code), demo-cache-volume.service (timeout)"
+
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v", err)
+	}
+
+	if len(calls) != 4 || calls[1] != "--user show --property=Id,ActiveState,Result,Requires,Requisite,BindsTo --timestamp=unix -- demo-horizon.service" {
+		t.Errorf("calls: %q", calls)
+	}
+}
+
+func TestActKeepsOtherErrors(t *testing.T) {
+	calls := 0
+	client := New(false, func(context.Context, string, ...string) ([]byte, error) {
+		calls++
+
+		return nil, errors.New("systemctl --user: Unit demo.service not found.")
+	})
+
+	if err := client.Act(context.Background(), "start", true, "demo.service"); err == nil || calls != 1 {
+		t.Errorf("got %v after %d call(s)", err, calls)
 	}
 }

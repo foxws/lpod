@@ -2,6 +2,7 @@ package suspend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,8 +28,10 @@ type fakeHost struct {
 	needs        map[string]map[string]string
 	// stops are the units systemd stops with a unit, when it stops.
 	stops map[string][]string
-	calls []string
-	now   time.Time
+	// startFails is what systemctl says when it can't start the units.
+	startFails string
+	calls      []string
+	now        time.Time
 }
 
 func newFakeHost(t *testing.T) *fakeHost {
@@ -60,6 +63,10 @@ func (h *fakeHost) machine() Machine {
 
 		// systemctl start and stop change what's active, with the units
 		// that stop along...
+		if dashes := slices.Index(args, "--"); name == "systemctl" && dashes > 0 && args[dashes-1] == "start" && h.startFails != "" {
+			return nil, errors.New(h.startFails)
+		}
+
 		if dashes := slices.Index(args, "--"); name == "systemctl" && dashes > 0 && (args[dashes-1] == "start" || args[dashes-1] == "stop") {
 			for _, unit := range args[dashes+1:] {
 				h.active[unit] = args[dashes-1] == "start"
@@ -400,11 +407,55 @@ func TestTickWakesWhatItPausedOnAVisit(t *testing.T) {
 		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-horizon.service demo-vite.service",
 		"systemctl --user --no-block stop -- demo-suspend.path",
 		"systemctl --user start -- demo-horizon.service demo-vite.service",
+		"systemctl --user reset-failed -- demo-suspend-wake.service",
 	)
 
 	state := h.saved(t)
 	if len(state.Paused) != 0 || state.Last == nil || state.Last.Action != Wake {
 		t.Errorf("state %+v", state)
+	}
+}
+
+func TestTickKeepsAWakeThatFailedAsTheLastDecision(t *testing.T) {
+	h := newFakeHost(t)
+	h.enable(t, horizonAndVite)
+	_, _ = h.machine().Tick(context.Background(), demo, false)
+	h.active["demo-horizon.service"], h.active["demo-vite.service"] = false, false
+	h.now = h.now.Add(time.Minute)
+	h.startFails = "systemctl --user: A dependency job for demo-horizon.service failed."
+
+	if _, err := h.machine().Tick(context.Background(), demo, true); err == nil || !strings.Contains(err.Error(), "A dependency job") {
+		t.Fatalf("got %v", err)
+	}
+
+	// What's paused stays paused, so the next visit wakes it, and the wake
+	// unit stays failed until one works...
+	state := h.saved(t)
+	if strings.Join(state.Paused, ",") != "demo-horizon,demo-vite" || state.Last == nil || state.Last.Action != Wake ||
+		state.Last.Reason != "couldn't wake them: systemctl --user: A dependency job for demo-horizon.service failed." ||
+		strings.Join(state.Last.Containers, ",") != "demo-horizon,demo-vite" || !state.LastAt.Equal(h.now) {
+		t.Errorf("state %+v", state)
+	}
+
+	for _, call := range h.calls {
+		if strings.Contains(call, "reset-failed") {
+			t.Errorf("ran %q", call)
+		}
+	}
+
+	status, err := h.machine().Status("demo")
+	if err != nil || status.Suspend.Last == nil || status.Suspend.Last.Action != "wake" || !strings.HasPrefix(status.Suspend.Last.Reason, "couldn't wake them: ") {
+		t.Errorf("status %+v, %v", status.Suspend.Last, err)
+	}
+
+	h.startFails, h.calls = "", nil
+
+	if decision, err := h.machine().Tick(context.Background(), demo, true); err != nil || decision.Action != Wake {
+		t.Fatalf("decision %+v, %v", decision, err)
+	}
+
+	if !slices.Contains(h.calls, "systemctl --user reset-failed -- demo-suspend-wake.service") {
+		t.Errorf("calls: %v", h.calls)
 	}
 }
 
@@ -446,6 +497,7 @@ func TestDisableStartsWhatItPausedAndRemovesEverything(t *testing.T) {
 		"systemctl --user start -- demo-horizon.service demo-vite.service",
 		"systemctl --user disable --now -- demo-suspend.timer demo-suspend.path",
 		"systemctl --user daemon-reload",
+		"systemctl --user reset-failed -- demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path",
 	)
 
 	entries, _ := os.ReadDir(h.units)
