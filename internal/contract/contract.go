@@ -463,6 +463,32 @@ type QuadletHead struct {
 	Commit *string `json:"commit"`
 }
 
+// QuadletChanges is what "lpod quadlet changes URL --ref BRANCH --stdin
+// --json" prints (quadlet-changes.json).
+type QuadletChanges struct {
+	Contract int    `json:"contract"`
+	Branch   string `json:"branch"`
+	// Commit is the branch's newest commit, in full.
+	Commit string              `json:"commit"`
+	Paths  []QuadletPathChange `json:"paths"`
+}
+
+// QuadletPathChange says whether a directory of a branch changed since a
+// commit, in the order they were asked for.
+type QuadletPathChange struct {
+	// Path is the directory, "" for the repository's root.
+	Path string `json:"path"`
+	// Since is the commit it was asked about, as it was given.
+	Since string `json:"since"`
+	// Changed is true when the directory or its nearest pods.yml differs
+	// between Since and the branch, when Since isn't in the branch's
+	// history, or when the directory is gone.
+	Changed bool `json:"changed"`
+	// Commit is the newest commit that changed the directory or its
+	// nearest pods.yml, in full, or null when the directory is gone.
+	Commit *string `json:"commit"`
+}
+
 // QuadletTags is what "lpod quadlet tags URL --json" prints
 // (quadlet-tags.json).
 type QuadletTags struct {

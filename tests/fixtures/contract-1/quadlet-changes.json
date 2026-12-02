@@ -1,0 +1,9 @@
+{
+  "contract": 1,
+  "branch": "main",
+  "commit": "6d41e3e0c2b1a9f87d6e5c4b3a29180f7e6d5c4b",
+  "paths": [
+    { "path": "adguardhome", "since": "abef84e", "changed": true, "commit": "6d41e3e0c2b1a9f87d6e5c4b3a29180f7e6d5c4b" },
+    { "path": "memos", "since": "abef84e", "changed": false, "commit": "1f0c9e2a7b3d4c5e6f708192a3b4c5d6e7f80912" }
+  ]
+}

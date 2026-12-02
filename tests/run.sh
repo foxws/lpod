@@ -1027,6 +1027,78 @@ lpod_status quadlet tags file:///etc --json
 exited_with 1
 said "Use an https://, ssh:// or git@ repository URL."
 
+test_case "quadlet changes says which directories of a branch changed since a commit, with one clone"
+REPOSITORY="${LPOD_TEST_HOST}/repositories/catalog"
+mkdir -p "${REPOSITORY}/adguardhome" "${REPOSITORY}/memos" "${REPOSITORY}/nested/apps/web"
+printf '[Container]\n' > "${REPOSITORY}/adguardhome/adguardhome.container"
+printf 'name: adguardhome\n' > "${REPOSITORY}/adguardhome/pods.yml"
+printf '[Container]\n' > "${REPOSITORY}/memos/memos.container"
+printf 'name: memos\n' > "${REPOSITORY}/memos/pods.yml"
+printf 'name: nested\n' > "${REPOSITORY}/nested/pods.yml"
+printf '[Container]\n' > "${REPOSITORY}/nested/apps/web/web.container"
+printf '%s\t%s\n' \
+    6d41e3e0c2b1a9f87d6e5c4b3a29180f7e6d5c4b 'adguardhome/adguardhome.container' \
+    5c2a8e1b9d0f3a4c6e7b8d9f0a1b2c3d4e5f6a7b 'nested/pods.yml gone/gone.container' \
+    abef84e36f0201bc55476ffe0e85b4c64d9294b3 'README.md' \
+    1f0c9e2a7b3d4c5e6f708192a3b4c5d6e7f80912 'adguardhome/adguardhome.container adguardhome/pods.yml memos/memos.container memos/pods.yml nested/pods.yml nested/apps/web/web.container gone/gone.container' \
+    > "${LPOD_TEST_HOST}/repositories/catalog.history"
+lpod quadlet changes https://example.test/catalog.git --ref main --stdin --json <<< '{"paths": [
+    {"path": "adguardhome", "since": "abef84e"},
+    {"path": "memos", "since": "abef84e36f0201bc55476ffe0e85b4c64d9294b3"},
+    {"path": "gone", "since": "abef84e"},
+    {"path": "memos", "since": "fedcba9"},
+    {"path": "nested/apps/web/", "since": "abef84e"},
+    {"path": "nested/apps/web", "since": "5c2a8e1"}
+]}'
+check '.branch == "main" and .commit == "6d41e3e0c2b1a9f87d6e5c4b3a29180f7e6d5c4b"'
+check '.paths[0] == {"path": "adguardhome", "since": "abef84e", "changed": true, "commit": "6d41e3e0c2b1a9f87d6e5c4b3a29180f7e6d5c4b"}'
+check '.paths[1] == {"path": "memos", "since": "abef84e36f0201bc55476ffe0e85b4c64d9294b3", "changed": false, "commit": "1f0c9e2a7b3d4c5e6f708192a3b4c5d6e7f80912"}'
+# A directory that's gone has changed, and has no newest commit...
+check '.paths[2] == {"path": "gone", "since": "abef84e", "changed": true, "commit": null}'
+# A commit the branch doesn't have, such as after a force-push...
+check '.paths[3].changed == true and .paths[3].commit == "1f0c9e2a7b3d4c5e6f708192a3b4c5d6e7f80912"'
+# Only the pods.yml above the directory changed, which is its nearest...
+check '.paths[4] == {"path": "nested/apps/web/", "since": "abef84e", "changed": true, "commit": "5c2a8e1b9d0f3a4c6e7b8d9f0a1b2c3d4e5f6a7b"}'
+check '.paths[5].changed == false'
+keeps_contract quadlet-changes '.'
+keeps_contract quadlet-changes '.paths[0]'
+calls_like "^git .*clone .*--filter=blob:none" 1
+calls_like "^git .*clone --quiet --filter=blob:none --no-checkout --single-branch --branch main -- https://example.test/catalog.git " 1
+calls_like "^git .*clone" 1
+calls_like "^git .*ls-tree" 1
+# Each commit is resolved and checked once, whatever the number of paths...
+calls_like "^git .*rev-parse --verify --quiet abef84e\^\{commit\}$" 1
+calls_like "^git .*merge-base --is-ancestor" 3
+
+test_case "quadlet changes refuses paths and commits before cloning"
+TOO_MANY="{\"paths\": [$(for _ in $(seq 201); do printf '{"path": "memos", "since": "abef84e"},'; done | sed 's/,$//')]}"
+for INPUT in \
+    '{"paths": [{"path": "memos", "since": "abef84"}]}' \
+    '{"paths": [{"path": "memos", "since": "--all"}]}' \
+    '{"paths": [{"path": "memos/../..", "since": "abef84e"}]}' \
+    '{"paths": []}'; do
+    lpod_status quadlet changes https://example.test/catalog.git --ref main --stdin --json <<< "$INPUT"
+    exited_with 1
+done
+lpod_status quadlet changes https://example.test/catalog.git --ref main --stdin --json <<< '{"paths": [{"path": "memos", "since": "HEAD~1"}]}'
+exited_with 1
+said "Invalid commit: HEAD~1."
+lpod_status quadlet changes https://example.test/catalog.git --ref main --stdin --json <<< '{"paths": [{"path": "../etc", "since": "abef84e"}]}'
+exited_with 1
+said "Invalid directory: ../etc."
+lpod_status quadlet changes https://example.test/catalog.git --ref main --stdin --json <<< "$TOO_MANY"
+exited_with 1
+said "with 1 to 200 paths"
+lpod_status quadlet changes https://example.test/catalog.git --ref main --json <<< '{"paths": [{"path": "memos", "since": "abef84e"}]}'
+exited_with 1
+said "Pass the paths on stdin, with --stdin."
+lpod_status quadlet changes https://example.test/catalog.git --stdin --json <<< '{"paths": [{"path": "memos", "since": "abef84e"}]}'
+exited_with 1
+said "Pass the branch with --ref."
+lpod_status quadlet changes https://example.test/catalog.git --ref --upload-pack=touch --stdin --json <<< '{"paths": [{"path": "memos", "since": "abef84e"}]}'
+exited_with 1
+calls_like "^git" 0
+
 DROPINS="${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
 
 test_case "APP files write writes a drop-in next to the application's Quadlet, and reloads systemd"

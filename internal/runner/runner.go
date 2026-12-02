@@ -74,9 +74,48 @@ func Stream(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name
 	return 0, nil
 }
 
+// Error is a command that failed. Its message says why, and Code is the
+// exit code it exited with, or -1 when it didn't run or was killed.
+type Error struct {
+	message string
+	Code    int
+	err     error
+}
+
+func (e *Error) Error() string {
+	return e.message
+}
+
+// Unwrap is the error os/exec returned.
+func (e *Error) Unwrap() error {
+	return e.err
+}
+
+// ExitCode is the code a command that returned err exited with: 0 when err
+// is nil, or -1 when it didn't exit, such as when it couldn't run.
+func ExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+
+	var failed *Error
+	if errors.As(err, &failed) {
+		return failed.Code
+	}
+
+	return -1
+}
+
 // failure describes a command that failed, with the last line it printed on
-// stderr, which usually says why.
+// stderr, which usually says why, and the code it exited with.
 func failure(name string, args []string, stderr string, err error) error {
+	code := -1
+
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		code = exit.ExitCode()
+	}
+
 	// A command run through env, such as "env GIT_TERMINAL_PROMPT=0 git
 	// clone", is named by the command env runs...
 	if name == "env" {
@@ -94,13 +133,12 @@ func failure(name string, args []string, stderr string, err error) error {
 
 	lines := strings.Split(strings.TrimSpace(stderr), "\n")
 	if last := lines[len(lines)-1]; last != "" {
-		return fmt.Errorf("%s: %s", command, last)
+		return &Error{message: fmt.Sprintf("%s: %s", command, last), Code: code, err: err}
 	}
 
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return fmt.Errorf("%s exited with %d", command, exit.ExitCode())
+	if code >= 0 {
+		return &Error{message: fmt.Sprintf("%s exited with %d", command, code), Code: code, err: err}
 	}
 
-	return fmt.Errorf("%s: %w", command, err)
+	return &Error{message: fmt.Sprintf("%s: %v", command, err), Code: code, err: err}
 }
