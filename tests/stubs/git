@@ -4,21 +4,81 @@
 # are, "rev-parse" prints a fixed commit, and "ls-remote --heads|--tags --
 # URL [REF...]" prints the lines of LPOD_TEST_HOST/repositories/NAME.refs
 # ("COMMIT<TAB>REF") of that kind, or of those refs. Every call is logged to
-# LPOD_TEST_LOG...
+# LPOD_TEST_LOG.
+#
+# "clone --filter=blob:none --no-checkout" keeps the copy, and the branch's
+# history from LPOD_TEST_HOST/repositories/NAME.history, in the clone's .git,
+# where git keeps its objects. A line of the history is "COMMIT<TAB>FILE...",
+# the files a commit changed, newest commit first. "rev-parse --verify",
+# "ls-tree", "log", "merge-base --is-ancestor" and "diff-tree --quiet" in
+# that clone answer from them, and never read the files...
 
 HOST="${LPOD_TEST_HOST:?}"
 echo "git $*" >> "${LPOD_TEST_LOG:?}"
 
-# The options before the command, "-c KEY=VALUE" and "-C DIR", don't change
-# the answer...
+# The options before the command, "-c KEY=VALUE" and "--literal-pathspecs",
+# don't change the answer, and "-C DIR" names the clone...
 ARGS=()
+DIR="."
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        -c|-C) shift 2 ;;
+        -c) shift 2 ;;
+        -C) DIR="$2"; shift 2 ;;
+        --literal-pathspecs) shift ;;
         *) ARGS+=("$1"); shift ;;
     esac
 done
+
+HISTORY="${DIR}/.git/stub-history"
+
+# Says whether FILE is one of the PATHSPECS after it, or in one of them...
+function in_pathspecs {
+    local FILE="$1"
+    local SPEC
+    shift
+
+    for SPEC in "$@"; do
+        if [ "$SPEC" = "." ] || [ "$FILE" = "$SPEC" ] || [[ "$FILE" == "${SPEC}/"* ]]; then
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+# Says whether the commit on the history line LINE changed a file of the
+# PATHSPECS after it...
+function touches {
+    local FILES FILE
+    read -r -a FILES <<< "${1#*$'\t'}"
+    shift
+
+    for FILE in "${FILES[@]}"; do
+        if in_pathspecs "$FILE" "$@"; then
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+# Prints the full ID of the commit of the history that starts with REV, or
+# its newest for HEAD, and fails when there's none...
+function resolve {
+    local REV="$1"
+    local LINE
+
+    while IFS= read -r LINE; do
+        if [ "$REV" = "HEAD" ] || [[ "${LINE%%$'\t'*}" == "${REV}"* ]]; then
+            echo "${LINE%%$'\t'*}"
+
+            return 0
+        fi
+    done < "$HISTORY"
+
+    return 1
+}
 
 case "${ARGS[0]:-}" in
     clone)
@@ -31,9 +91,60 @@ case "${ARGS[0]:-}" in
             exit 128
         fi
 
-        cp -a "$REPOSITORY" "${ARGS[-1]}"
+        if [[ " ${ARGS[*]} " == *" --filter=blob:none "* ]]; then
+            mkdir -p "${ARGS[-1]}/.git"
+            cp -a "$REPOSITORY" "${ARGS[-1]}/.git/stub-tree"
+            cp "${REPOSITORY}.history" "${ARGS[-1]}/.git/stub-history" || exit 128
+        else
+            cp -a "$REPOSITORY" "${ARGS[-1]}"
+        fi
         ;;
-    rev-parse) echo "abc1234" ;;
+    rev-parse)
+        if [ "${ARGS[1]:-}" = "--verify" ]; then
+            resolve "${ARGS[-1]%^\{commit\}}" || exit 1
+        else
+            echo "abc1234"
+        fi
+        ;;
+    ls-tree)
+        # Every directory and file of the branch's newest commit...
+        (cd "${DIR}/.git/stub-tree" && find . -mindepth 1 -printf '%y %P\n') | sort -k 2 | while read -r TYPE FILE; do
+            case "$TYPE" in
+                d) printf '040000 tree 0000000000000000000000000000000000000000\t%s\0' "$FILE" ;;
+                l) printf '120000 blob 0000000000000000000000000000000000000000\t%s\0' "$FILE" ;;
+                *) printf '100644 blob 0000000000000000000000000000000000000000\t%s\0' "$FILE" ;;
+            esac
+        done
+        ;;
+    log)
+        while IFS= read -r LINE; do
+            if touches "$LINE" "${ARGS[@]:5}"; then
+                echo "${LINE%%$'\t'*}"
+
+                break
+            fi
+        done < "$HISTORY"
+        ;;
+    merge-base)
+        resolve "${ARGS[2]}" > /dev/null || exit 1
+        ;;
+    diff-tree)
+        # A commit after SINCE that changed one of the paths is a
+        # difference...
+        SINCE="${ARGS[4]}"
+
+        while IFS= read -r LINE; do
+            [ "${LINE%%$'\t'*}" = "$SINCE" ] && exit 0
+
+            if touches "$LINE" "${ARGS[@]:7}"; then
+                exit 1
+            fi
+        done < "$HISTORY"
+
+        echo "fatal: bad object ${SINCE}" >&2
+
+        exit 128
+        ;;
     ls-remote)
         KIND="${ARGS[1]#--}"
         URL="${ARGS[3]}"

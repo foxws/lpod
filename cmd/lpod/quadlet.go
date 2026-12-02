@@ -12,8 +12,8 @@ import (
 	"github.com/foxws/lpod/internal/runner"
 )
 
-// newQuadlet returns "lpod quadlet check|install|fetch|catalog|tags|head
-// ... --json".
+// newQuadlet returns "lpod quadlet
+// check|install|fetch|catalog|tags|head|changes ... --json".
 func newQuadlet() *cobra.Command {
 	check := &cobra.Command{
 		Use:   "check --stdin --json",
@@ -82,8 +82,8 @@ func newQuadlet() *cobra.Command {
 	install.Flags().BoolVar(&options.Replace, "replace", false, "replace the application's files when it's installed")
 	install.Flags().BoolVar(&options.Start, "start", false, "start its units afterwards, without waiting for them")
 
-	return newGroup("quadlet", "Check, install and fetch Quadlet files", "Usage: lpod quadlet check|install|fetch|catalog|tags|head ... --json",
-		check, install, newQuadletFetch(), newQuadletCatalog(), newQuadletHead(), newQuadletTags())
+	return newGroup("quadlet", "Check, install and fetch Quadlet files", "Usage: lpod quadlet check|install|fetch|catalog|tags|head|changes ... --json",
+		check, install, newQuadletFetch(), newQuadletCatalog(), newQuadletHead(), newQuadletChanges(), newQuadletTags())
 }
 
 // gitClient runs git on the host.
@@ -157,6 +157,32 @@ func newQuadletHead() *cobra.Command {
 	return command
 }
 
+// newQuadletChanges returns "lpod quadlet changes URL --ref BRANCH --stdin
+// --json".
+func newQuadletChanges() *cobra.Command {
+	var ref string
+	var stdin bool
+
+	command := newRepositoryCommand("changes URL --ref BRANCH --stdin --json", "Print whether directories of a branch of a Git repository changed since a commit",
+		func(cmd *cobra.Command, url string) (any, error) {
+			if err := repository.RequirePathsStdin(stdin); err != nil {
+				return nil, err
+			}
+
+			paths, err := repository.ReadPaths(cmd.InOrStdin())
+			if err != nil {
+				return nil, err
+			}
+
+			return gitClient().Changes(cmd.Context(), url, ref, paths)
+		})
+
+	command.Flags().StringVar(&ref, "ref", "", "the branch")
+	command.Flags().BoolVar(&stdin, "stdin", false, `read the paths from stdin, as {"paths": [{"path", "since"}]}, which is the only way they're read`)
+
+	return command
+}
+
 // newQuadletTags returns "lpod quadlet tags URL --json".
 func newQuadletTags() *cobra.Command {
 	return newRepositoryCommand("tags URL --json", "Print the tags of a Git repository, newest version first, without cloning it",
@@ -167,12 +193,12 @@ func newQuadletTags() *cobra.Command {
 
 // quadletArgCommands are the quadlet commands whose first word is theirs:
 // an application's name, or a repository's URL.
-var quadletArgCommands = []string{"install", "fetch", "catalog", "tags", "head"}
+var quadletArgCommands = []string{"install", "fetch", "catalog", "tags", "head", "changes"}
 
 // asQuadletInstall returns "quadlet install APP ..." with APP after "--",
-// and the same for the URL of fetch, catalog, tags and head, as the bash
-// script takes the word after the command as its own, even one such as
-// "-rf", which it refuses as a name or a URL.
+// and the same for the URL of fetch, catalog, tags, head and changes, as
+// the bash script takes the word after the command as its own, even one
+// such as "-rf", which it refuses as a name or a URL.
 func asQuadletInstall(args []string) ([]string, bool) {
 	if len(args) < 3 || args[0] != "quadlet" || !slices.Contains(quadletArgCommands, args[1]) || slices.Contains(args[3:], "--") {
 		return args, false

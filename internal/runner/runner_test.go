@@ -91,3 +91,23 @@ func TestExecNamesTheCommandEnvRuns(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestExitCode(t *testing.T) {
+	_, err := Exec(context.Background(), "sh", "-c", "exit 3")
+	if code := ExitCode(err); code != 3 {
+		t.Errorf("ExitCode = %d, want 3 (%v)", code, err)
+	}
+
+	if err.Error() != "sh -c exited with 3" {
+		t.Errorf("message = %q", err.Error())
+	}
+
+	if code := ExitCode(nil); code != 0 {
+		t.Errorf("ExitCode(nil) = %d, want 0", code)
+	}
+
+	_, err = Exec(context.Background(), "lpod-no-such-command")
+	if code := ExitCode(err); code != -1 {
+		t.Errorf("ExitCode of a command that didn't run = %d, want -1", code)
+	}
+}

@@ -66,12 +66,18 @@ func ValidDir(dir string) error {
 // git runs git with args, through env so it never prompts for credentials,
 // and with the local and ext:: transports turned off.
 func (c Client) git(ctx context.Context, args ...string) ([]byte, error) {
+	return c.gitWith(ctx, nil, args...)
+}
+
+// gitWith runs git like git, with the variables env ("NAME=VALUE") set as
+// well.
+func (c Client) gitWith(ctx context.Context, env []string, args ...string) ([]byte, error) {
 	binary := c.Binary
 	if binary == "" {
 		binary = "git"
 	}
 
-	command := []string{"GIT_TERMINAL_PROMPT=0", binary, "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never"}
+	command := append(append([]string{"GIT_TERMINAL_PROMPT=0"}, env...), binary, "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never")
 
 	return c.Run(ctx, "env", append(command, args...)...)
 }
