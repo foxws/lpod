@@ -48,7 +48,7 @@ sudo useradd --create-home pods
 sudo loginctl enable-linger pods
 ```
 
-Install `lpod` and rootless Podman for that user, and give Pods' SSH key to that account only. Its containers can then only reach what that user can, and your projects stay out of reach. Linger keeps its applications running when nobody is logged in.
+Install `lpod` and rootless Podman for that user, and give Pods' SSH key to that account only. Its containers can then only reach what that user can, and your projects stay out of reach. A Quadlet can also run commands on the host through `[Service]` `Exec*=` lines, so isolation is the only safe way to install ones you haven't read. `lpod quadlet check` lists what files reach on the host (`host_access`) before you install them. Linger keeps its applications running when nobody is logged in.
 
 ## Links
 

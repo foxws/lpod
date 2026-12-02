@@ -1,0 +1,42 @@
+package quadlet
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestHostAccess(t *testing.T) {
+	files := []File{
+		{Name: "web.container", Content: "[Container]\nImage=docker.io/library/nginx\n" +
+			"Volume=web-data.volume:/data\nVolume=web-cache:/cache\nVolume=/tmp\n" +
+			"Volume=%h/Code:/app:Z\nVolume=./config:/etc/nginx:ro\n" +
+			"Mount=type=volume,source=x,target=/x\nMount=type=bind,source=/srv,target=/srv\n" +
+			"PodmanArgs=-v /:/host\n\n[Service]\nExecStartPre=/bin/sh -c 'mkdir -p %h/Code'\n"},
+		{Name: "web-data.volume", Content: "[Volume]\nType=none\nOptions=bind\nDevice=%h/data\n"},
+		{Name: "named.volume", Content: "[Volume]\n"},
+		{Name: "app.kube", Content: "[Kube]\nYaml=app.yaml\n"},
+		{Name: "app.yaml", Content: "apiVersion: v1\n"},
+		{Name: ".env", Content: "ExecStart=nothing\n"},
+	}
+
+	got, _ := json.Marshal(HostAccess(files))
+	want := `[` +
+		`{"file":"web.container","kind":"bind","key":"Volume","value":"%h/Code:/app:Z"},` +
+		`{"file":"web.container","kind":"bind","key":"Volume","value":"./config:/etc/nginx:ro"},` +
+		`{"file":"web.container","kind":"bind","key":"Mount","value":"type=bind,source=/srv,target=/srv"},` +
+		`{"file":"web.container","kind":"podman_args","key":"PodmanArgs","value":"-v /:/host"},` +
+		`{"file":"web.container","kind":"command","key":"ExecStartPre","value":"/bin/sh -c 'mkdir -p %h/Code'"},` +
+		`{"file":"web-data.volume","kind":"bind","key":"Device","value":"%h/data"},` +
+		`{"file":"app.kube","kind":"kube","key":"Yaml","value":"app.yaml"}]`
+
+	if string(got) != want {
+		t.Errorf("HostAccess() =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestHostAccessNone(t *testing.T) {
+	got, _ := json.Marshal(HostAccess([]File{{Name: "hello.container", Content: "[Container]\nImage=docker.io/library/hello-world\n"}}))
+	if string(got) != "[]" {
+		t.Errorf("HostAccess() = %s, want []", got)
+	}
+}
