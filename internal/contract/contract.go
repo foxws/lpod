@@ -417,6 +417,21 @@ type QuadletCheck struct {
 	Errors []string `json:"errors"`
 	// Units are the services the files generate, such as "hello.service".
 	Units []string `json:"units"`
+	// HostAccess is what the files reach on the host beyond their
+	// containers, which lpod only shows.
+	HostAccess []HostAccess `json:"host_access"`
+}
+
+// HostAccess is one line of a Quadlet that reaches the host: a folder it
+// bind-mounts ("bind"), a command systemd runs on the host ("command"),
+// arguments Quadlet passes to Podman unchecked ("podman_args"), or a kube's
+// YAML ("kube") or a build's context ("build"), whose paths lpod doesn't
+// read. Value is as the file writes it.
+type HostAccess struct {
+	File  string `json:"file"`
+	Kind  string `json:"kind"`
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 // QuadletFetch is what "lpod quadlet fetch URL --ref REF [--path DIR]

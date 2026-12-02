@@ -102,6 +102,9 @@ func (c Checker) Check(ctx context.Context, files []File) (contract.QuadletCheck
 		Valid:    len(problems) == 0,
 		Errors:   problems,
 		Units:    Units(stdout.String(), work),
+		// What the files reach on the host is read from them, not the
+		// generator, so it's there for files the generator refuses too...
+		HostAccess: HostAccess(files),
 	}, nil
 }
 

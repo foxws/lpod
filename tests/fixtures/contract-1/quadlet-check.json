@@ -2,5 +2,8 @@
     "contract": 1,
     "valid": true,
     "errors": [],
-    "units": ["uptime-kuma.service"]
+    "units": ["uptime-kuma.service"],
+    "host_access": [
+        {"file": "uptime-kuma.container", "kind": "bind", "key": "Volume", "value": "%h/uptime-kuma:/app/data:Z"}
+    ]
 }

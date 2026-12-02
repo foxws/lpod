@@ -833,7 +833,7 @@ mkdir -p "$INSTALLED"
 printf '[Container]\nImagee=docker.io/library/broken\n' > "${INSTALLED}/broken.container"
 printf '[Container]\nImage=docker.io/library/valkey:9\n' > "${INSTALLED}/demo-valkey.container"
 lpod quadlet check --stdin --json <<< "$HELLO"
-check '. == {"contract": 1, "valid": true, "errors": [], "units": ["hello.service", "hello-data-volume.service"]}'
+check '. == {"contract": 1, "valid": true, "errors": [], "units": ["hello.service", "hello-data-volume.service"], "host_access": []}'
 keeps_contract quadlet-check '.'
 calls "quadlet -dryrun -user" 1
 holds "quadlet check left its files with the installed Quadlets" test ! -e "${INSTALLED}/hello.container"
@@ -848,7 +848,7 @@ check '.valid == false and .errors == ["converting \"hello.container\": requeste
 
 test_case "quadlet check reports the generator's errors about the files, without the lines that load them"
 lpod quadlet check --stdin --json <<< '{"files": [{"name": "hello.container", "content": "[Container]\nImagee=docker.io/library/hello-world\n"}]}'
-check '. == {"contract": 1, "valid": false, "errors": ["converting \"hello.container\": unsupported key '"'"'Imagee'"'"' in group '"'"'Container'"'"'"], "units": []}'
+check '. == {"contract": 1, "valid": false, "errors": ["converting \"hello.container\": unsupported key '"'"'Imagee'"'"' in group '"'"'Container'"'"'"], "units": [], "host_access": []}'
 keeps_contract quadlet-check-invalid '.'
 
 # lpod goes by an installed unit's SourcePath=, and by the file's name in
@@ -857,7 +857,26 @@ mkdir -p "$INSTALLED"
 printf '[Container]\nImage=docker.io/library/hello-world\n' > "${INSTALLED}/hello-world.container"
 printf '[Container]\nImagee=docker.io/library/broken\n' > "${INSTALLED}/xhello.container"
 lpod quadlet check --stdin --json <<< '{"files": [{"name": "hello.container", "content": "[Container]\nImage=docker.io/library/hello-world\n"}]}'
-check '. == {"contract": 1, "valid": true, "errors": [], "units": ["hello.service"]}'
+check '. == {"contract": 1, "valid": true, "errors": [], "units": ["hello.service"], "host_access": []}'
+
+test_case "quadlet check shows what the files reach on the host, and refuses none of it"
+lpod quadlet check --stdin --json <<< '{"files": [
+    {"name": "web.container", "content": "[Container]\nImage=docker.io/library/nginx\nVolume=web-cache:/cache\nVolume=%h/Code:/app:Z\nPodmanArgs=-v /:/host\n\n[Service]\nExecStartPre=/bin/true\n"},
+    {"name": "web-data.volume", "content": "[Volume]\nType=none\nOptions=bind\nDevice=%h/data\n"}
+]}'
+check '.valid and .units == ["web.service", "web-data-volume.service"]'
+check '[.host_access[] | [.file, .kind, .key, .value]] == [
+    ["web.container", "bind", "Volume", "%h/Code:/app:Z"],
+    ["web.container", "podman_args", "PodmanArgs", "-v /:/host"],
+    ["web.container", "command", "ExecStartPre", "/bin/true"],
+    ["web-data.volume", "bind", "Device", "%h/data"]
+]'
+keeps_contract quadlet-check '.host_access[0]'
+
+# lpod reads it from the files, so a file the generator refuses shows it
+# too...
+lpod quadlet check --stdin --json <<< '{"files": [{"name": "web.container", "content": "[Container]\nImagee=docker.io/library/nginx\nVolume=/srv:/srv\n"}]}'
+check '.valid == false and .host_access == [{"file": "web.container", "kind": "bind", "key": "Volume", "value": "/srv:/srv"}]'
 
 test_case "quadlet check and install refuse a file name that isn't a plain Quadlet's, before writing anything"
 
