@@ -41,7 +41,7 @@ func TestShow(t *testing.T) {
 	var calls []string
 
 	out, _ := json.Marshal(Show(context.Background(), machine(&calls, false)))
-	want := `{"contract":1,"settings":{"auto_update":{"enabled":true,"schedule":"*-*-* 03:00:00","rollback":true,"next_run":"2026-11-18T12:06:40+00:00","last_run":null},"linger":true,"quadlet_dir":"~/.config/containers/systemd"}}`
+	want := `{"contract":1,"settings":{"auto_update":{"enabled":true,"schedule":"*-*-* 03:00:00","rollback":true,"next_run":"2026-11-18T12:06:40+00:00","last_run":null},"linger":true,"quadlet_dir":"~/.config/containers/systemd","protect":[]}}`
 
 	if string(out) != want {
 		t.Errorf("got  %s\nwant %s", out, want)
@@ -71,7 +71,7 @@ func TestShowWithoutTheTimer(t *testing.T) {
 	}
 
 	out, _ := json.Marshal(Show(context.Background(), m))
-	want := `{"contract":1,"settings":{"auto_update":{"enabled":false,"schedule":"daily","rollback":true,"next_run":null,"last_run":null},"linger":null,"quadlet_dir":"/etc/containers/systemd"}}`
+	want := `{"contract":1,"settings":{"auto_update":{"enabled":false,"schedule":"daily","rollback":true,"next_run":null,"last_run":null},"linger":null,"quadlet_dir":"/etc/containers/systemd","protect":[]}}`
 
 	if string(out) != want {
 		t.Errorf("got  %s\nwant %s", out, want)

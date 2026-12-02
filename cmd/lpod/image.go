@@ -57,6 +57,7 @@ func newImage() *cobra.Command {
 		command.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
 	}
 
+	protect(remove, "images")
 	image.AddCommand(pull, remove)
 
 	return image

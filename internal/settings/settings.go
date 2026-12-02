@@ -66,6 +66,7 @@ func Show(ctx context.Context, m Machine) contract.HostSettings {
 			Rollback: !m.Exists(RollbackDropin(m.Rootful, m.Getenv)),
 		},
 		QuadletDir: host.HomePath(quadlet.Dir(m.Rootful, m.Getenv), m.Getenv("HOME")),
+		Protect:    []string{},
 	}
 
 	units, _ := m.Systemd.Show(ctx, []string{"podman-auto-update.timer"}, "ActiveState", "NextElapseUSecRealtime", "LastTriggerUSec", "TimersCalendar")

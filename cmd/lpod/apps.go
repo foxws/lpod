@@ -290,6 +290,7 @@ func newAppFiles() *cobra.Command {
 		sub.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
 	}
 
+	protect(remove, "files")
 	command.AddCommand(write, remove)
 
 	return command
@@ -768,6 +769,14 @@ func newAppRemove() *cobra.Command {
 	command.Flags().BoolVar(&options.Volumes, "volumes", false, "remove its volumes, with their data, that no other application uses")
 	command.Flags().BoolVar(&options.Images, "images", false, "remove its images that no other application uses")
 	command.Flags().BoolVar(&options.Secrets, "secrets", false, "remove its secrets that no other application uses")
+
+	// "lpod APP remove --volumes" is refused when only volumes are
+	// protected, as "lpod volume rm" is...
+	for _, flag := range []string{"volumes", "images", "secrets"} {
+		protectFlag(command, flag, flag)
+	}
+
+	protect(command, "apps")
 
 	return command
 }

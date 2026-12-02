@@ -1867,6 +1867,49 @@ calls_like "^podman volume rm (-- )?demo-data$" 1
 lpod network rm iot --json && check '.ok'
 calls_like "^podman network rm (-- )?iot$" 1
 
+test_case "lpod.conf's protect refuses what it names, before lpod asks the host, and settings shows it"
+lpod settings --json
+check '.settings.protect == []'
+keeps_contract host-settings '.settings'
+mkdir -p "${XDG_CONFIG_HOME}/lpod"
+printf '%s\n' '# keep the data' 'protect = volumes, apps' > "${XDG_CONFIG_HOME}/lpod/lpod.conf"
+
+# Each of these removes volumes or applications...
+for ARGS in "volume rm demo-data --json" "volumes prune --json" "demo remove --json" "uninstall demo" "remove demo-app.container"; do
+    forget_calls
+    # shellcheck disable=SC2086 # the arguments are split on purpose
+    lpod_status $ARGS
+    exited_with 1
+    said "is turned off: protect has"
+    said "${XDG_CONFIG_HOME}/lpod/lpod.conf"
+    calls_like "^(podman|systemctl)" 0
+done
+
+# What protect doesn't name still runs...
+lpod network rm iot --json && check '.ok'
+calls_like "^podman network rm (-- )?iot$" 1
+lpod settings --json
+check '.settings.protect == ["apps", "volumes"]'
+
+# A flag of APP remove is refused on its own...
+printf '%s\n' 'protect = secrets' > "${XDG_CONFIG_HOME}/lpod/lpod.conf"
+forget_calls
+lpod_status demo remove --secrets --json
+exited_with 1
+said "Removing secrets is turned off"
+calls_like "^(podman|systemctl)" 0
+
+# A line lpod doesn't understand fails the commands that read the file,
+# and only those...
+printf '%s\n' 'protect = everything' > "${XDG_CONFIG_HOME}/lpod/lpod.conf"
+lpod_status volume rm demo-data --json
+exited_with 1
+said 'line 1: protect takes'
+lpod_status settings --json
+exited_with 1
+said 'not "everything"'
+lpod volumes --json && check '.volumes | length > 0'
+
 test_case "settings set writes the schedule, turns the timer on and off, and changes lingering"
 SCHEDULE_DROPIN="${XDG_CONFIG_HOME}/systemd/user/podman-auto-update.timer.d/lpod-schedule.conf"
 lpod settings set --schedule "Mon..Fri 04:00" --auto-update on --json && check '.ok'
