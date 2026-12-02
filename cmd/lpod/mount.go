@@ -124,6 +124,7 @@ func newAppMount() *cobra.Command {
 		sub.Flags().StringVar(&container, "container", "", "the container Quadlet, without .container, instead of the application's main one")
 	}
 
+	protect(remove, "files")
 	command.AddCommand(read, write, rename, remove)
 
 	return command

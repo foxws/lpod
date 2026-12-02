@@ -26,6 +26,8 @@ func newRoot(stdout io.Writer) *cobra.Command {
 		SilenceErrors:     true,
 		SilenceUsage:      true,
 		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
+		// A command that removes something lpod.conf protects stops here...
+		PersistentPreRunE: checkProtected,
 	}
 
 	root.SetOut(stdout)

@@ -64,7 +64,7 @@ func newGroup(name, short, usage string, subcommands ...*cobra.Command) *cobra.C
 // newVolume returns "lpod volume rm NAME --json" and "lpod volume export
 // NAME [--stop] --json".
 func newVolume() *cobra.Command {
-	return newGroup("volume", "Remove or export a volume", "Usage: lpod volume rm|export NAME --json", newRemove("volume", volumes.Remove), newVolumeExport())
+	return newGroup("volume", "Remove or export a volume", "Usage: lpod volume rm|export NAME --json", protect(newRemove("volume", volumes.Remove), "volumes"), newVolumeExport())
 }
 
 // newVolumeExport returns "lpod volume export NAME [--stop] --json", which
@@ -130,7 +130,7 @@ func (applicationSwitch) Start(ctx context.Context, app string) error {
 
 // newNetwork returns "lpod network rm NAME --json".
 func newNetwork() *cobra.Command {
-	return newGroup("network", "Remove a network", "Usage: lpod network rm NAME --json", newRemove("network", networks.Remove))
+	return newGroup("network", "Remove a network", "Usage: lpod network rm NAME --json", protect(newRemove("network", networks.Remove), "networks"))
 }
 
 // newSecret returns "lpod secret create NAME --stdin [--json]" and "lpod
@@ -185,6 +185,7 @@ func newSecret() *cobra.Command {
 	}
 
 	remove.Flags().BoolVar(&removeJSON, "json", false, "print the result as JSON")
+	protect(remove, "secrets")
 
 	secret := &cobra.Command{
 		Use:   "secret",

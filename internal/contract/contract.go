@@ -709,6 +709,9 @@ type Settings struct {
 	Linger *bool `json:"linger"`
 	// QuadletDir has the home directory written as "~".
 	QuadletDir string `json:"quadlet_dir"`
+	// Protect are the categories of commands lpod.conf turns off, such as
+	// "volumes", in a fixed order. It's empty without lpod.conf.
+	Protect []string `json:"protect"`
 }
 
 // AutoUpdateSettings are podman-auto-update.timer's.

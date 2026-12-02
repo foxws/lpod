@@ -1,8 +1,11 @@
 package main
 
 import (
+	"os"
+
 	"github.com/spf13/cobra"
 
+	"github.com/foxws/lpod/internal/config"
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/settings"
 )
@@ -15,10 +18,20 @@ func newSettings() *cobra.Command {
 		Short: "Show when auto-update runs, whether it rolls back, lingering and the Quadlet directory",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// A config lpod can't read is said first, as the commands it
+			// protects would say it...
+			conf, err := config.Load(os.Getenv, rootful())
+			if err != nil {
+				return err
+			}
+
 			_, systemdClient := clients()
 			machine := settings.System(systemdClient, rootful(), username)
 
-			return contract.Write(cmd.OutOrStdout(), settings.Show(cmd.Context(), machine))
+			shown := settings.Show(cmd.Context(), machine)
+			shown.Settings.Protect = conf.Protect
+
+			return contract.Write(cmd.OutOrStdout(), shown)
 		},
 	}
 
