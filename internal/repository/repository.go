@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -83,7 +84,9 @@ func (c Client) clone(ctx context.Context, url, ref string) (string, string, fun
 //
 // Nothing outside the clone is read: no part of dir may be a symlink, a
 // file is only read when it's a regular file, never through a symlink, and
-// a name with a newline is left out.
+// a name with a newline is left out. A Quadlet's drop-ins (NAME.TYPE.d/
+// FILE.conf, one directory deep, not lpod-*.conf) follow it, and count
+// toward MaxFiles.
 func (c Client) Fetch(ctx context.Context, url, ref, dir string) (contract.QuadletFetch, error) {
 	dir = strings.TrimSuffix(dir, "/")
 
@@ -133,20 +136,94 @@ func (c Client) Fetch(ctx context.Context, url, ref, dir string) (contract.Quadl
 		return contract.QuadletFetch{}, err
 	}
 
-	// ReadDir sorts by name, byte for byte...
+	files, dropins := []contract.RepositoryFile{}, map[string]bool{}
+
+	// ReadDir sorts by name, byte for byte. A Quadlet's drop-in directory
+	// is only noted here, and read below, right after its Quadlet...
 	for _, entry := range entries {
 		name := entry.Name()
 
-		if len(payload.Files) == MaxFiles || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "\n\r") || !entry.Type().IsRegular() {
+		if strings.HasPrefix(name, ".") || strings.ContainsAny(name, "\n\r") {
+			continue
+		}
+
+		if entry.IsDir() {
+			if quadlet, ok := strings.CutSuffix(name, ".d"); ok && isQuadlet(quadlet) {
+				dropins[quadlet] = true
+			}
+
+			continue
+		}
+
+		if len(files) == MaxFiles || !entry.Type().IsRegular() {
 			continue
 		}
 
 		if content, ok := readRegular(filepath.Join(clone, dir, name), MaxFile-1); ok {
-			payload.Files = append(payload.Files, contract.RepositoryFile{Name: name, Content: content})
+			files = append(files, contract.RepositoryFile{Name: name, Content: content})
+		}
+	}
+
+	// Each file, and a Quadlet's drop-ins after it, up to MaxFiles in
+	// all...
+	for _, file := range files {
+		if len(payload.Files) == MaxFiles {
+			break
+		}
+
+		payload.Files = append(payload.Files, file)
+
+		if dropins[file.Name] {
+			payload.Files = readDropins(payload.Files, filepath.Join(clone, dir), file.Name)
 		}
 	}
 
 	return payload, nil
+}
+
+// quadletTypes are the extensions of the Quadlets whose drop-ins Fetch
+// returns.
+var quadletTypes = []string{"container", "pod", "volume", "network", "kube", "image", "build"}
+
+// dropinPattern is a drop-in's file name that "lpod APP files write"
+// takes.
+var dropinPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*\.conf$`)
+
+// isQuadlet says whether name is NAME.TYPE, with TYPE a Quadlet type.
+func isQuadlet(name string) bool {
+	i := strings.LastIndex(name, ".")
+
+	return i > 0 && slices.Contains(quadletTypes, name[i+1:])
+}
+
+// readDropins appends to files the drop-ins of quadlet in dir, as
+// "QUADLET.d/FILE.conf", the name "lpod APP files" gives them, until
+// files holds MaxFiles. Only regular files directly in the directory are
+// read, never through a symlink, and lpod's own drop-ins (lpod-*.conf)
+// are left out.
+func readDropins(files []contract.RepositoryFile, dir, quadlet string) []contract.RepositoryFile {
+	entries, err := os.ReadDir(filepath.Join(dir, quadlet+".d"))
+	if err != nil {
+		return files
+	}
+
+	for _, entry := range entries {
+		name := entry.Name()
+
+		if len(files) == MaxFiles {
+			break
+		}
+
+		if !dropinPattern.MatchString(name) || strings.HasPrefix(name, "lpod-") || !entry.Type().IsRegular() {
+			continue
+		}
+
+		if content, ok := readRegular(filepath.Join(dir, quadlet+".d", name), MaxFile-1); ok {
+			files = append(files, contract.RepositoryFile{Name: quadlet + ".d/" + name, Content: content})
+		}
+	}
+
+	return files
 }
 
 // Catalog returns the pods.yml of every directory at the root of the

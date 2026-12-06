@@ -948,6 +948,13 @@ printf '[Container]\nPod=nextcloud.pod\n' > "${REPOSITORY}/nextcloud/nextcloud-d
 printf '[Container]\nPod=nextcloud.pod\n' > "${REPOSITORY}/nextcloud/nextcloud-app.container"
 printf 'SECRET=x\n' > "${REPOSITORY}/nextcloud/.env"
 printf 'not a file of this directory\n' > "${REPOSITORY}/nextcloud/config/app.yml"
+# A Quadlet's drop-ins follow it, but not lpod's own or a file that isn't a
+# drop-in...
+mkdir -p "${REPOSITORY}/nextcloud/nextcloud-app.container.d" "${REPOSITORY}/nextcloud/gone.container.d"
+printf '[Container]\nMemory=1G\n' > "${REPOSITORY}/nextcloud/nextcloud-app.container.d/memory.conf"
+printf '[Unit]\n' > "${REPOSITORY}/nextcloud/nextcloud-app.container.d/lpod-timer.conf"
+printf 'notes\n' > "${REPOSITORY}/nextcloud/nextcloud-app.container.d/notes.txt"
+printf '[Container]\n' > "${REPOSITORY}/nextcloud/gone.container.d/memory.conf"
 printf 'name: testing\n' > "${REPOSITORY}/testing/pods.yml"
 printf '[Container]\n' > "${REPOSITORY}/testing/nextcloud/next/nextcloud.container"
 head -c 70000 /dev/zero | tr '\0' '#' > "${REPOSITORY}/big/pods.yml"
@@ -960,7 +967,8 @@ done
 
 lpod quadlet fetch https://example.test/catalog.git --ref v2 --path nextcloud/ --json
 check '.manifest == "name: nextcloud\n" and .manifest_path == "nextcloud"'
-check '[.files[].name] == ["nextcloud-app.container", "nextcloud-db.container", "nextcloud.pod", "pods.yml"]'
+check '[.files[].name] == ["nextcloud-app.container", "nextcloud-app.container.d/memory.conf", "nextcloud-db.container", "nextcloud.pod", "pods.yml"]'
+check '.files[1].content == "[Container]\nMemory=1G\n"'
 check '.files[0].content == "[Container]\nPod=nextcloud.pod\n"'
 check '.files[0] | keys == ["content", "name"]'
 keeps_contract quadlet-fetch '.'
@@ -2025,6 +2033,11 @@ ln -s "${OUTSIDE}/secret" "${REPOSITORY}/demo/pods.yml"
 ln -s "${OUTSIDE}/secret" "${REPOSITORY}/demo/linked.container"
 ln -s "$OUTSIDE" "${REPOSITORY}/linked"
 ln -s ../demo "${REPOSITORY}/nested/demo"
+# Nor through a drop-in directory or a drop-in that's a symlink...
+echo "the host's own file" > "${OUTSIDE}/secret.conf"
+mkdir -p "${REPOSITORY}/demo/demo.container.d"
+ln -s "${OUTSIDE}/secret.conf" "${REPOSITORY}/demo/demo.container.d/linked.conf"
+ln -s "$OUTSIDE" "${REPOSITORY}/demo/linked.container.d"
 
 lpod quadlet fetch https://example.test/apps.git --ref main --path demo --json
 check '.commit == "abc1234" and ([.files[].name] == ["demo.container"])'

@@ -9,6 +9,7 @@
             "name": "nextcloud-app.container",
             "content": "[Container]\nContainerName=nextcloud-app\nImage=docker.io/library/nextcloud:31\nPod=nextcloud.pod\nSecret=nextcloud-admin-password,type=env,target=NEXTCLOUD_ADMIN_PASSWORD\nSecret=smtp-password,type=env,target=SMTP_PASSWORD\n\n[Install]\nWantedBy=default.target\n"
         },
+        { "name": "nextcloud-app.container.d/memory.conf", "content": "[Container]\nMemory=1G\n" },
         {
             "name": "nextcloud-db.container",
             "content": "[Container]\nContainerName=nextcloud-db\nImage=docker.io/library/postgres:17-alpine\nPod=nextcloud.pod\nSecret=nextcloud-db-password,type=env,target=POSTGRES_PASSWORD\nVolume=nextcloud-db.volume:/var/lib/postgresql/data\n"
