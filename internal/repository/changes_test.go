@@ -181,6 +181,35 @@ func TestChangesWithGit(t *testing.T) {
 	}
 }
 
+func TestChangesSeesADropin(t *testing.T) {
+	repo := newLocalGit(t)
+	installed := repo.commit(map[string]string{
+		"stry/stry.container":               "[Container]\n",
+		"stry/stry.container.d/memory.conf": "[Container]\nMemory=1G\n",
+		"other/other.container":             "[Container]\n",
+	})
+	repo.commit(map[string]string{"stry/stry.container.d/memory.conf": "[Container]\nMemory=2G\n"})
+	head := repo.run("rev-parse", "HEAD")
+
+	var calls []string
+
+	payload, err := repo.client(&calls).Changes(context.Background(), "https://example.test/local.git", "main", []PathSince{
+		{Path: "stry", Since: installed},
+		{Path: "other", Since: installed},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if change := payload.Paths[0]; !change.Changed || change.Commit == nil || *change.Commit != head {
+		t.Errorf("stry: got %+v, want a change at %s", change, head)
+	}
+
+	if change := payload.Paths[1]; change.Changed {
+		t.Errorf("other: got %+v, want no change", change)
+	}
+}
+
 func TestChangesOfABranchThatIsntThere(t *testing.T) {
 	repo := newLocalGit(t)
 	installed := repo.commit(map[string]string{"memos/memos.container": "[Container]\n"})

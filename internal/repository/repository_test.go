@@ -128,6 +128,70 @@ func TestFetchKeepsFiftyFiles(t *testing.T) {
 	}
 }
 
+func TestFetchDropins(t *testing.T) {
+	outside := t.TempDir()
+	write(t, filepath.Join(outside, "secret.conf"), "[Container]\n")
+
+	f := &fakeGit{t: t, build: func(t *testing.T, dir string) {
+		app := filepath.Join(dir, "stry")
+		write(t, filepath.Join(app, "stry.container"), "[Container]\n")
+		write(t, filepath.Join(app, "stry.container-x.env"), "A=1\n")
+		write(t, filepath.Join(app, "stry.container.d", "memory.conf"), "[Container]\nMemory=1G\n")
+		write(t, filepath.Join(app, "stry.container.d", "10-env.conf"), "[Container]\nEnvironment=A=1\n")
+		write(t, filepath.Join(app, "stry.container.d", "lpod-timer.conf"), "[Unit]\n")
+		write(t, filepath.Join(app, "stry.container.d", "notes.txt"), "not a drop-in\n")
+		write(t, filepath.Join(app, "stry.container.d", ".hidden.conf"), "[Container]\n")
+		write(t, filepath.Join(app, "stry.container.d", "deeper", "x.conf"), "[Container]\n")
+		write(t, filepath.Join(app, "stry.container.d", "deeper.conf", "y.conf"), "[Container]\n")
+		symlink(t, filepath.Join(outside, "secret.conf"), filepath.Join(app, "stry.container.d", "linked.conf"))
+		write(t, filepath.Join(app, "stry.volume"), "[Volume]\n")
+		symlink(t, outside, filepath.Join(app, "stry.volume.d"))
+		write(t, filepath.Join(app, "orphan.container.d", "memory.conf"), "[Container]\n")
+		write(t, filepath.Join(app, "README.md"), "# stry\n")
+		write(t, filepath.Join(app, "README.md.d", "x.conf"), "not a Quadlet's\n")
+	}}
+
+	payload, err := f.client().Fetch(context.Background(), "https://example.test/apps.git", "main", "stry")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, file := range payload.Files {
+		names = append(names, file.Name)
+	}
+
+	want := "README.md stry.container stry.container.d/10-env.conf stry.container.d/memory.conf stry.container-x.env stry.volume"
+	if got := strings.Join(names, " "); got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+
+	if payload.Files[3].Content != "[Container]\nMemory=1G\n" {
+		t.Errorf("got the drop-in %+v", payload.Files[3])
+	}
+}
+
+func TestFetchCountsDropins(t *testing.T) {
+	f := &fakeGit{t: t, build: func(t *testing.T, dir string) {
+		for i := 1; i <= 30; i++ {
+			name := fmt.Sprintf("app-%02d.container", i)
+			write(t, filepath.Join(dir, "many", name), "[Container]\n")
+			write(t, filepath.Join(dir, "many", name+".d", "memory.conf"), "[Container]\n")
+		}
+	}}
+
+	payload, err := f.client().Fetch(context.Background(), "https://example.test/apps.git", "main", "many")
+	if err != nil || len(payload.Files) != MaxFiles {
+		t.Fatalf("got %d files, %v", len(payload.Files), err)
+	}
+
+	// 25 Quadlets with a drop-in each, and app-26 and later left out with
+	// their drop-ins...
+	if payload.Files[48].Name != "app-25.container" || payload.Files[49].Name != "app-25.container.d/memory.conf" {
+		t.Errorf("ends with %s and %s", payload.Files[48].Name, payload.Files[49].Name)
+	}
+}
+
 func TestFetchRefusesBeforeCloning(t *testing.T) {
 	for _, c := range [][3]string{
 		{"file:///etc", "main", ""}, {"/etc", "main", ""}, {"ext::sh", "main", ""}, {"--upload-pack=touch", "main", ""},
