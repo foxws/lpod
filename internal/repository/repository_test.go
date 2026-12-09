@@ -104,7 +104,7 @@ func TestFetch(t *testing.T) {
 		t.Errorf("got the file %s, want only its name and content", out)
 	}
 
-	if !strings.HasPrefix(f.calls[0], "env GIT_TERMINAL_PROMPT=0 git -c protocol.ext.allow=never -c protocol.file.allow=never clone --quiet --depth 1 --branch main -- https://example.test/apps.git /") {
+	if !strings.HasPrefix(f.calls[0], "env GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git -c protocol.ext.allow=never -c protocol.file.allow=never clone --quiet --depth 1 --branch main -- https://example.test/apps.git /") {
 		t.Errorf("ran %q", f.calls[0])
 	}
 
@@ -245,7 +245,7 @@ func TestHead(t *testing.T) {
 		t.Errorf("got %+v, %v", payload, err)
 	}
 
-	if f.calls[0] != "env GIT_TERMINAL_PROMPT=0 git -c protocol.ext.allow=never -c protocol.file.allow=never ls-remote --heads -- https://example.test/quadlets.git refs/heads/main" {
+	if f.calls[0] != "env GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git -c protocol.ext.allow=never -c protocol.file.allow=never ls-remote --heads -- https://example.test/quadlets.git refs/heads/main" {
 		t.Errorf("ran %q", f.calls[0])
 	}
 

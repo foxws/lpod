@@ -64,7 +64,10 @@ func ValidDir(dir string) error {
 }
 
 // git runs git with args, through env so it never prompts for credentials,
-// and with the local and ext:: transports turned off.
+// and with the local and ext:: transports turned off. Git LFS, when the
+// host has it, never downloads a file: a repository's .lfsconfig names the
+// server it downloads from, which could be any address the host reaches,
+// and Quadlets are never LFS files.
 func (c Client) git(ctx context.Context, args ...string) ([]byte, error) {
 	return c.gitWith(ctx, nil, args...)
 }
@@ -77,7 +80,7 @@ func (c Client) gitWith(ctx context.Context, env []string, args ...string) ([]by
 		binary = "git"
 	}
 
-	command := append(append([]string{"GIT_TERMINAL_PROMPT=0"}, env...), binary, "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never")
+	command := append(append([]string{"GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1"}, env...), binary, "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never")
 
 	return c.Run(ctx, "env", append(command, args...)...)
 }
