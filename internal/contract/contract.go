@@ -423,7 +423,8 @@ type QuadletCheck struct {
 }
 
 // HostAccess is one line of a Quadlet that reaches the host: a folder it
-// bind-mounts ("bind"), a command systemd runs on the host ("command"),
+// bind-mounts ("bind"), a host device a container gets with AddDevice=
+// ("device"), a command systemd runs on the host ("command"),
 // arguments Quadlet passes to Podman unchecked ("podman_args"), or a kube's
 // YAML ("kube") or a build's context ("build"), whose paths lpod doesn't
 // read. Value is as the file writes it.

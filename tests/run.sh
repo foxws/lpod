@@ -861,12 +861,13 @@ check '. == {"contract": 1, "valid": true, "errors": [], "units": ["hello.servic
 
 test_case "quadlet check shows what the files reach on the host, and refuses none of it"
 lpod quadlet check --stdin --json <<< '{"files": [
-    {"name": "web.container", "content": "[Container]\nImage=docker.io/library/nginx\nVolume=web-cache:/cache\nVolume=%h/Code:/app:Z\nPodmanArgs=-v /:/host\n\n[Service]\nExecStartPre=/bin/true\n"},
+    {"name": "web.container", "content": "[Container]\nImage=docker.io/library/nginx\nVolume=web-cache:/cache\nVolume=%h/Code:/app:Z\nAddDevice=/dev/dri\nPodmanArgs=-v /:/host\n\n[Service]\nExecStartPre=/bin/true\n"},
     {"name": "web-data.volume", "content": "[Volume]\nType=none\nOptions=bind\nDevice=%h/data\n"}
 ]}'
 check '.valid and .units == ["web.service", "web-data-volume.service"]'
 check '[.host_access[] | [.file, .kind, .key, .value]] == [
     ["web.container", "bind", "Volume", "%h/Code:/app:Z"],
+    ["web.container", "device", "AddDevice", "/dev/dri"],
     ["web.container", "podman_args", "PodmanArgs", "-v /:/host"],
     ["web.container", "command", "ExecStartPre", "/bin/true"],
     ["web-data.volume", "bind", "Device", "%h/data"]

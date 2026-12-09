@@ -4,6 +4,7 @@
     "errors": [],
     "units": ["uptime-kuma.service"],
     "host_access": [
-        { "file": "uptime-kuma.container", "kind": "bind", "key": "Volume", "value": "%h/uptime-kuma:/app/data:Z" }
+        { "file": "uptime-kuma.container", "kind": "bind", "key": "Volume", "value": "%h/uptime-kuma:/app/data:Z" },
+        { "file": "uptime-kuma.container", "kind": "device", "key": "AddDevice", "value": "/dev/dri" }
     ]
 }

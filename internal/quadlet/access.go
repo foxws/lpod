@@ -17,8 +17,8 @@ var serviceCommands = []string{"ExecCondition", "ExecStartPre", "ExecStart", "Ex
 var podmanArgs = []string{"PodmanArgs", "GlobalArgs", "ContainersConfModule"}
 
 // HostAccess is what files reach on the host beyond their containers, for
-// "lpod quadlet check": the host folders they bind-mount, the commands they
-// run on the host, the arguments Quadlet passes to Podman unchecked, and a
+// "lpod quadlet check": the host folders they bind-mount, the host devices
+// a container gets, the commands they run on the host, the arguments Quadlet passes to Podman unchecked, and a
 // kube's YAML or a build's context, whose own paths lpod doesn't read.
 // Values are as the files write them, specifiers and all. It only shows
 // them, so a tool such as Pods can ask before installing: lpod refuses
@@ -41,6 +41,13 @@ func HostAccess(files []File) []contract.HostAccess {
 			add("bind", "Volume", filter(unit.All("Volume"), bindVolume))
 			add("bind", "Mount", filter(unit.All("Mount"), bindMount))
 			add("bind", "Rootfs", unit.All("Rootfs"))
+
+			// Only a container takes AddDevice=, such as /dev/dri or a CDI
+			// device like nvidia.com/gpu=all: Podman's [Pod] has no such
+			// key...
+			if unit.Ext() == "container" {
+				add("device", "AddDevice", unit.All("AddDevice"))
+			}
 		case "volume":
 			add("bind", "Device", filter(unit.All("Device"), hostSource))
 		case "kube":
