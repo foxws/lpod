@@ -1,5 +1,6 @@
 .claude/settings.local.json
 /dist/
+/.devcontainer/
 
 # go build ./cmd/lpod
 /lpod

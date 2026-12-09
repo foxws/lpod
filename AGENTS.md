@@ -5,7 +5,7 @@ lpod runs Podman Quadlet applications on a host. [Pods](https://github.com/foxws
 ## Layout
 
 - `cmd/lpod`: the commands (cobra), and `internal/`: what they do. `contract.Current` is the version of the JSON contract.
-- `.devcontainer/`: a development container with Go, shellcheck, jq and gh.
+- `stubs/devcontainer`: the development container, with Go, shellcheck, jq and gh, copied to `.devcontainer/` (ignored) to use it.
 - `install.sh`: the installer, which `lpod self-update` also runs. It checks every download against the release's `SHA256SUMS`.
 - `docs/commands.md`: the reference for every command and its JSON output.
 - `tests/`:
