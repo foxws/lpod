@@ -91,7 +91,7 @@ func (s State) Save(path string) error {
 		return err
 	}
 
-	return atomicfile.WriteMode(path, string(content)+"\n", 0o600)
+	return atomicfile.WriteMode(path, append(content, '\n'), 0o600)
 }
 
 // Record keeps decision, made at now while the main unit's InvocationID is
