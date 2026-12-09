@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExecReturnsStdout(t *testing.T) {
@@ -109,5 +110,40 @@ func TestExitCode(t *testing.T) {
 	_, err = Exec(context.Background(), "lpod-no-such-command")
 	if code := ExitCode(err); code != -1 {
 		t.Errorf("ExitCode of a command that didn't run = %d, want -1", code)
+	}
+}
+
+// shortWaitDelay shortens waitDelay for a test.
+func shortWaitDelay(t *testing.T) {
+	t.Helper()
+
+	saved := waitDelay
+	waitDelay = 100 * time.Millisecond
+
+	t.Cleanup(func() { waitDelay = saved })
+}
+
+func TestExecDoesntHangOnAProcessThatHoldsItsOutput(t *testing.T) {
+	shortWaitDelay(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	// The shell is killed on the timeout, but the sleep it started keeps
+	// stdout open...
+	start := time.Now()
+	_, err := Exec(ctx, "sh", "-c", "sleep 30 & wait")
+
+	if err == nil || time.Since(start) > 5*time.Second {
+		t.Errorf("got %v after %s, want it killed within a second", err, time.Since(start))
+	}
+}
+
+func TestExecKeepsTheOutputOfACommandThatLeftAProcessBehind(t *testing.T) {
+	shortWaitDelay(t)
+
+	out, err := Exec(context.Background(), "sh", "-c", "echo out; sleep 30 &")
+	if err != nil || string(out) != "out\n" {
+		t.Errorf("got %q, %v, want its output and no error", out, err)
 	}
 }

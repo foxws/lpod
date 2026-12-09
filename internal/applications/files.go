@@ -108,9 +108,8 @@ func (e Editor) WriteDropin(ctx context.Context, app Resolved, name string, r io
 		return contract.AppFileWrite{}, errDropinSize
 	}
 
-	// Through a file that isn't a .conf, so the generator never reads it
-	// half-written...
-	if err := writeHidden(path, content); err != nil {
+	// Through a hidden file, so the generator never reads it half-written...
+	if err := atomicfile.WriteMode(path, content, 0o644); err != nil {
 		return contract.AppFileWrite{}, err
 	}
 
@@ -122,37 +121,6 @@ func (e Editor) WriteDropin(ctx context.Context, app Resolved, name string, r io
 	}
 
 	return contract.AppFileWrite{Contract: contract.Current, File: contract.AppFile{Name: name, Path: path, Content: string(content)}}, nil
-}
-
-// writeHidden writes content to path through a hidden file next to it,
-// ".lpod-write.*", which replaces it.
-func writeHidden(path string, content []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".lpod-write.*")
-	if err != nil {
-		return err
-	}
-
-	defer func() { _ = os.Remove(temporary.Name()) }()
-
-	if _, err := temporary.Write(content); err != nil {
-		_ = temporary.Close()
-
-		return err
-	}
-
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-
-	if err := os.Chmod(temporary.Name(), 0o644); err != nil {
-		return err
-	}
-
-	return os.Rename(temporary.Name(), path)
 }
 
 // errNothingToRemove is the message for "files remove" without names.
