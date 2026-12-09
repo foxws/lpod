@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -50,6 +51,7 @@ func machine(calls *[]string) Machine {
 			"proc/meminfo":              {Data: []byte("MemTotal:       16777216 kB\nMemFree:  100 kB\nMemAvailable:   10066330 kB\nSwapTotal:       8388608 kB\nSwapFree:        8388608 kB\n")},
 			"proc/sys/kernel/osrelease": {Data: []byte("7.3.0-100.fc45.x86_64\n")},
 			"usr/lib/os-release":        {Data: []byte("NAME=\"Fedora Linux\"\nPRETTY_NAME=\"Fedora Linux 45\"\n")},
+			"sys/fs/selinux/enforce":    {Data: []byte("1")},
 		},
 		Statfs: func(path string) (uint64, uint64, error) {
 			if path != "/home/blue/.local/share/containers/storage" {
@@ -88,7 +90,7 @@ func TestCollectReadsTheHost(t *testing.T) {
 		`"disk":{"path":"/home/blue/.local/share/containers/storage","used":44023414784,"total":128849018880},` +
 		`"containers":{"running":2,"total":3},` +
 		`"auto_update":{"enabled":true,"next_run":"2026-11-18T12:06:40+00:00"},` +
-		`"system":{"os":"Fedora Linux 45","kernel":"7.3.0-100.fc45.x86_64","booted_at":"2026-10-23T08:12:00+00:00","storage_driver":"overlay","network_backend":"netavark","quadlet_dir":"~/.config/containers/systemd","linger":true},` +
+		`"system":{"os":"Fedora Linux 45","kernel":"7.3.0-100.fc45.x86_64","booted_at":"2026-10-23T08:12:00+00:00","storage_driver":"overlay","network_backend":"netavark","quadlet_dir":"~/.config/containers/systemd","linger":true,"selinux":"enforcing"},` +
 		`"units":{"active":1,"failed":1}}`
 
 	if string(out) != want {
@@ -124,7 +126,7 @@ func TestCollectLeavesOutWhatItCantRead(t *testing.T) {
 		`"disk":{"path":"","used":0,"total":0},` +
 		`"containers":{"running":0,"total":0},` +
 		`"auto_update":{"enabled":false,"next_run":null},` +
-		`"system":{"os":null,"kernel":null,"booted_at":null,"storage_driver":null,"network_backend":null,"quadlet_dir":".config/containers/systemd","linger":null},` +
+		`"system":{"os":null,"kernel":null,"booted_at":null,"storage_driver":null,"network_backend":null,"quadlet_dir":".config/containers/systemd","linger":null,"selinux":null},` +
 		`"units":{"active":0,"failed":0}}`
 
 	if string(out) != want {
@@ -225,5 +227,26 @@ func TestText(t *testing.T) {
 	h.AutoUpdate.Enabled = false
 	if got := Text(h); !strings.HasSuffix(got, "Auto-update: off\n") {
 		t.Errorf("got %q, want auto-update off", got)
+	}
+}
+
+func TestSELinux(t *testing.T) {
+	dir := &fstest.MapFile{Mode: fs.ModeDir}
+
+	for _, test := range []struct {
+		name string
+		root fstest.MapFS
+		want string
+	}{
+		{"enforcing", fstest.MapFS{"sys/fs/selinux/enforce": {Data: []byte("1")}}, "enforcing"},
+		{"permissive", fstest.MapFS{"sys/fs/selinux/enforce": {Data: []byte("0\n")}}, "permissive"},
+		{"no selinuxfs", fstest.MapFS{"sys/fs/cgroup": dir}, "disabled"},
+		{"odd content", fstest.MapFS{"sys/fs/selinux/enforce": {Data: []byte("yes")}}, ""},
+		{"selinuxfs without enforce", fstest.MapFS{"sys/fs/selinux/status": {}}, ""},
+		{"no /sys", fstest.MapFS{}, ""},
+	} {
+		if got := selinux(test.root); got != test.want {
+			t.Errorf("%s: selinux() = %q, want %q", test.name, got, test.want)
+		}
 	}
 }

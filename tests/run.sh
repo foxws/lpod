@@ -207,6 +207,10 @@ check ".disk.path == \"${LPOD_TEST_HOST}/storage\" and .disk.total > 0 and .disk
 check '.containers == {"running": 3, "total": 5}'
 check '.system | .storage_driver == "overlay" and .network_backend == "netavark" and .kernel != null'
 check ".system.quadlet_dir == \"${XDG_CONFIG_HOME}/containers/systemd\""
+
+# SELinux's mode comes from the real /sys of the machine the tests run on, so
+# only its values are checked, and the Go tests cover each...
+check '.system.selinux | . == null or IN("enforcing", "permissive", "disabled")'
 keeps_contract host '.'
 calls_like "^podman info" 1
 calls_like "^podman ps" 1

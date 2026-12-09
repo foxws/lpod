@@ -12,7 +12,8 @@
         "storage_driver": "overlay",
         "network_backend": "netavark",
         "quadlet_dir": "~/.config/containers/systemd",
-        "linger": true
+        "linger": true,
+        "selinux": "enforcing"
     },
     "units": { "active": 9, "failed": 1 }
 }

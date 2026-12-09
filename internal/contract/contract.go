@@ -92,6 +92,9 @@ type HostSystem struct {
 	QuadletDir string `json:"quadlet_dir"`
 	// Linger is null as root, where it doesn't apply.
 	Linger *bool `json:"linger"`
+	// SELinux is "enforcing", "permissive" or "disabled", or null when lpod
+	// can't tell.
+	SELinux *string `json:"selinux"`
 }
 
 // HostUnits counts the services of the Quadlets that are active, and that
