@@ -7,7 +7,7 @@ toolchain go1.27.4
 require (
 	github.com/distribution/reference v0.6.0
 	github.com/spf13/cobra v1.10.2
-	github.com/spf13/pflag v1.0.10
+	github.com/spf13/pflag v1.1.0
 	go.podman.io/podman/v6 v6.2.1
 )
 
