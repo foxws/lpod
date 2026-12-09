@@ -330,6 +330,12 @@ lpod containers --json
 check 'first(.containers[] | select(.name == "demo-app")) | .application == "demo" and .cpu == 2.5 and .memory == 300000000 and .health == "healthy"'
 check 'first(.containers[] | select(.name == "systemd-glance")) | .application == "glance" and .cpu == null and .exit_code == 1'
 check 'first(.containers[] | select(.name == "scratch")) | .application == null and .unit == null'
+
+# Podman reports the host's memory as the limit of a container without one,
+# here more than any machine the tests run on has, so it's null...
+check 'first(.containers[] | select(.name == "demo-app")).memory_limit == 1073741824'
+check 'first(.containers[] | select(.name == "demo-valkey")).memory_limit == null'
+check 'first(.containers[] | select(.name == "systemd-glance")).memory_limit == null'
 keeps_contract containers '.containers[0]'
 calls "$PODMAN_STATS" 1
 calls "$QUADLET_LIST" 1
@@ -435,7 +441,7 @@ calls_like "^podman stats" 0
 
 test_case "container NAME stats samples one running container"
 lpod container demo-app stats --json
-check '.stats | .cpu == 2.5 and .memory == 300000000 and (.sampled_at | test("^[0-9-]+T[0-9:]+\\+00:00$"))'
+check '.stats | .cpu == 2.5 and .memory == 300000000 and .memory_limit == 1073741824 and (.sampled_at | test("^[0-9-]+T[0-9:]+\\+00:00$"))'
 keeps_contract container-stats '.stats'
 lpod_status container systemd-glance stats --json
 exited_with 1

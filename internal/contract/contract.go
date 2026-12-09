@@ -161,9 +161,13 @@ type Container struct {
 	Ports []string `json:"ports"`
 	// CPU is a percentage of one core, and Memory is in bytes. Both are
 	// null unless the container runs.
-	CPU       *float64 `json:"cpu"`
-	Memory    *uint64  `json:"memory"`
-	StartedAt Time     `json:"started_at"`
+	CPU    *float64 `json:"cpu"`
+	Memory *uint64  `json:"memory"`
+	// MemoryLimit is the most memory it may use, in bytes: the lower of its
+	// own limit (Memory=) and its service's (MemoryMax=), or null for none.
+	// Like CPU, it's null unless the container runs.
+	MemoryLimit *uint64 `json:"memory_limit"`
+	StartedAt   Time    `json:"started_at"`
 }
 
 // ContainerInspect is what "lpod container NAME inspect --json" prints
@@ -179,8 +183,6 @@ type ContainerInspect struct {
 type ContainerDetail struct {
 	Container
 	CreatedAt Time `json:"created_at"`
-	// MemoryLimit is in bytes, or null for none.
-	MemoryLimit *int64 `json:"memory_limit"`
 	// RestartPolicy is the Quadlet's Restart=, "no" when it has none, or
 	// Podman's own for a container Quadlet doesn't run.
 	RestartPolicy *string `json:"restart_policy"`
@@ -265,7 +267,8 @@ type ContainerStats struct {
 type ContainerUsage struct {
 	// CPU is a percentage of one core.
 	CPU float64 `json:"cpu"`
-	// Memory and MemoryLimit are in bytes.
+	// Memory and MemoryLimit are in bytes. Without a limit, MemoryLimit is
+	// the host's memory, as Podman reports it.
 	Memory      uint64 `json:"memory"`
 	MemoryLimit uint64 `json:"memory_limit"`
 	// NetIn and NetOut are null for a container without a network.

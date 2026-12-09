@@ -15,6 +15,7 @@
             "ports": ["0.0.0.0:2283->2283/tcp"],
             "cpu": 6.2,
             "memory": 1395864371,
+            "memory_limit": 4294967296,
             "started_at": "2026-11-09T10:42:00+00:00"
         },
         {
@@ -31,6 +32,7 @@
             "ports": [],
             "cpu": 3.1,
             "memory": 566231040,
+            "memory_limit": null,
             "started_at": "2026-11-09T10:42:00+00:00"
         },
         {
@@ -47,6 +49,7 @@
             "ports": ["0.0.0.0:8080->80/tcp"],
             "cpu": 0.1,
             "memory": 50331648,
+            "memory_limit": 536870912,
             "started_at": "2026-11-03T08:00:00+00:00"
         },
         {
@@ -63,6 +66,7 @@
             "ports": [],
             "cpu": null,
             "memory": null,
+            "memory_limit": null,
             "started_at": null
         },
         {
@@ -79,6 +83,7 @@
             "ports": ["0.0.0.0:8096->8096/tcp"],
             "cpu": null,
             "memory": null,
+            "memory_limit": null,
             "started_at": null
         },
         {
@@ -95,6 +100,7 @@
             "ports": [],
             "cpu": 0.0,
             "memory": 1048576,
+            "memory_limit": null,
             "started_at": "2026-11-15T10:00:00+00:00"
         }
     ]
