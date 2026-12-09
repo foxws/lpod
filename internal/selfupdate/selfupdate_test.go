@@ -87,7 +87,7 @@ func TestUpdateWithJSON(t *testing.T) {
 		t.Errorf("the installer said %q", stderr.String())
 	}
 
-	if !strings.HasPrefix(calls[0], "curl -fsSL --retry 3 --max-filesize 1048576 -o /") || !strings.HasSuffix(calls[0], " -- R/releases/download/v4.3.0/install.sh") {
+	if !strings.HasPrefix(calls[0], "curl -fsSL --proto =https --proto-redir =https --retry 3 --max-filesize 1048576 -o /") || !strings.HasSuffix(calls[0], " -- R/releases/download/v4.3.0/install.sh") {
 		t.Errorf("ran %q", calls[0])
 	}
 }

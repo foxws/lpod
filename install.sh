@@ -86,7 +86,7 @@ function fetch {
     local TARGET="$2"
 
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 3 -o "$TARGET" "$(download_url "$NAME")"
+        curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$TARGET" "$(download_url "$NAME")"
     elif command -v wget >/dev/null 2>&1; then
         wget -q -O "$TARGET" "$(download_url "$NAME")"
     else

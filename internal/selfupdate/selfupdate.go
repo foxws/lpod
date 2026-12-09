@@ -134,7 +134,7 @@ func (u Updater) download(ctx context.Context, target Target, path string) error
 
 	switch {
 	case u.found("curl"):
-		_, err = u.Run(ctx, "curl", "-fsSL", "--retry", "3", "--max-filesize", strconv.Itoa(MaxInstaller), "-o", path, "--", target.Installer)
+		_, err = u.Run(ctx, "curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "3", "--max-filesize", strconv.Itoa(MaxInstaller), "-o", path, "--", target.Installer)
 	case u.found("wget"):
 		_, err = u.Run(ctx, "wget", "-q", "-O", path, "--", target.Installer)
 	default:
