@@ -1,0 +1,14 @@
+* text=auto eol=lf
+
+*.go diff=golang
+*.md diff=markdown
+*.sh diff=bash
+tests/stubs/* diff=bash
+
+/.github export-ignore
+/.claude export-ignore
+/stubs export-ignore
+/.vscode export-ignore
+/tests export-ignore
+/AGENTS.md export-ignore
+/CLAUDE.md export-ignore

@@ -1,2 +1,12 @@
 .claude/settings.local.json
 /dist/
+/.devcontainer/
+
+# go build ./cmd/lpod
+/lpod
+
+# go test -coverprofile, and a local workspace
+*.out
+*.test
+go.work
+go.work.sum
