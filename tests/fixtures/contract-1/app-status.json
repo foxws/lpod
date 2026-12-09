@@ -12,6 +12,8 @@
         "containers": 4,
         "ports": ["0.0.0.0:2283->2283/tcp"],
         "memory": 2254857830,
+        "cpu": 187.4,
+        "restarts": 0,
         "auto_update": "registry",
         "labels": {
             "io.foxws.pods.description": "Self-hosted photo library",

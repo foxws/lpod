@@ -11,9 +11,11 @@ func TestHostAccess(t *testing.T) {
 			"Volume=web-data.volume:/data\nVolume=web-cache:/cache\nVolume=/tmp\n" +
 			"Volume=%h/Code:/app:Z\nVolume=./config:/etc/nginx:ro\n" +
 			"Mount=type=volume,source=x,target=/x\nMount=type=bind,source=/srv,target=/srv\n" +
+			"AddDevice=/dev/dri\nAddDevice=nvidia.com/gpu=all\n" +
 			"PodmanArgs=-v /:/host\n\n[Service]\nExecStartPre=/bin/sh -c 'mkdir -p %h/Code'\n"},
 		{Name: "web-data.volume", Content: "[Volume]\nType=none\nOptions=bind\nDevice=%h/data\n"},
 		{Name: "named.volume", Content: "[Volume]\n"},
+		{Name: "web.pod", Content: "[Pod]\nAddDevice=/dev/dri\n"},
 		{Name: "app.kube", Content: "[Kube]\nYaml=app.yaml\n"},
 		{Name: "app.yaml", Content: "apiVersion: v1\n"},
 		{Name: ".env", Content: "ExecStart=nothing\n"},
@@ -24,6 +26,8 @@ func TestHostAccess(t *testing.T) {
 		`{"file":"web.container","kind":"bind","key":"Volume","value":"%h/Code:/app:Z"},` +
 		`{"file":"web.container","kind":"bind","key":"Volume","value":"./config:/etc/nginx:ro"},` +
 		`{"file":"web.container","kind":"bind","key":"Mount","value":"type=bind,source=/srv,target=/srv"},` +
+		`{"file":"web.container","kind":"device","key":"AddDevice","value":"/dev/dri"},` +
+		`{"file":"web.container","kind":"device","key":"AddDevice","value":"nvidia.com/gpu=all"},` +
 		`{"file":"web.container","kind":"podman_args","key":"PodmanArgs","value":"-v /:/host"},` +
 		`{"file":"web.container","kind":"command","key":"ExecStartPre","value":"/bin/sh -c 'mkdir -p %h/Code'"},` +
 		`{"file":"web-data.volume","kind":"bind","key":"Device","value":"%h/data"},` +

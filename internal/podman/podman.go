@@ -73,6 +73,9 @@ type Container struct {
 	ExitCode int    `json:"ExitCode"`
 	// StartedAt is in seconds since the epoch, or 0.
 	StartedAt int64 `json:"StartedAt"`
+	// Pid is the container's main process on the host, or 0 when it
+	// doesn't run.
+	Pid int `json:"Pid"`
 	// Pod is the ID of the container's pod, and PodName its name.
 	Pod     string `json:"Pod"`
 	PodName string `json:"PodName"`

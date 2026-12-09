@@ -6,10 +6,12 @@ package containers
 import (
 	"cmp"
 	"context"
+	"io/fs"
 	"regexp"
 	"slices"
 	"time"
 
+	"github.com/foxws/lpod/internal/cgroup"
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/podman"
 )
@@ -25,15 +27,19 @@ type Host struct {
 	// Stats are nil when they weren't read, and then CPU and memory are
 	// null.
 	Stats []podman.Stat
+	// Root is the file system the memory limits are read from (/proc and
+	// /sys/fs/cgroup), or nil to leave them null.
+	Root fs.FS
 }
 
 // List reads the containers, the Quadlets and the containers' stats with a
-// podman command each, and lists the containers.
-func List(ctx context.Context, client podman.Client) (contract.Containers, error) {
+// podman command each, and their memory limits from the files in root, and
+// lists the containers.
+func List(ctx context.Context, client podman.Client, root fs.FS) (contract.Containers, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	var host Host
+	host := Host{Root: root}
 	var err error
 
 	if host.Containers, err = client.Containers(ctx); err != nil {
@@ -57,10 +63,23 @@ func Build(host Host) []contract.Container {
 	units := podman.ByUnit(host.Quadlets)
 	listed := []contract.Container{}
 
+	var total uint64
+	if host.Root != nil {
+		total = cgroup.MemTotal(host.Root)
+	}
+
 	for _, container := range host.Containers {
-		if !container.IsInfra {
-			listed = append(listed, describe(container, units, host.Stats))
+		if container.IsInfra {
+			continue
 		}
+
+		described := describe(container, units, host.Stats)
+
+		if host.Root != nil && container.State == "running" {
+			described.MemoryLimit = memoryLimit(host.Root, container, host.Stats, total)
+		}
+
+		listed = append(listed, described)
 	}
 
 	slices.SortStableFunc(listed, func(a, b contract.Container) int {
@@ -107,6 +126,20 @@ func describe(container podman.Container, units map[string]podman.Quadlet, stats
 	}
 
 	return described
+}
+
+// memoryLimit is the memory limit of the running container, from its stat
+// and its cgroups in root, or nil for none. total is the host's memory.
+func memoryLimit(root fs.FS, container podman.Container, stats []podman.Stat, total uint64) *uint64 {
+	var reported uint64
+
+	for _, stat := range stats {
+		if stat.Name == first(container.Names) {
+			reported = stat.MemLimit
+		}
+	}
+
+	return cgroup.Limit(reported, cgroup.MemoryMax(root, container.Pid), total)
 }
 
 // healthPattern finds the health in a status such as "Up 2 hours (healthy)".

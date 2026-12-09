@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -129,7 +130,7 @@ func read(ctx context.Context, sources Sources, pick func([]quadlet.Unit) []quad
 	}
 
 	// Without the states, the applications still show, as "unknown"...
-	host.States, _ = sources.Systemd.Show(ctx, services, "ActiveState", "SubState", "Result", "StateChangeTimestamp")
+	host.States, _ = sources.Systemd.Show(ctx, services, "ActiveState", "SubState", "Result", "StateChangeTimestamp", "NRestarts")
 
 	ps, err := sources.Podman.Containers(ctx)
 	if err != nil {
@@ -263,7 +264,13 @@ func build(units []quadlet.Unit, host Host) (Application, bool) {
 		if container.Memory != nil {
 			app.Memory = add(app.Memory, *container.Memory)
 		}
+
+		if container.CPU != nil {
+			app.CPU = add(app.CPU, *container.CPU)
+		}
 	}
+
+	app.Restarts = restarts(serviceNames(containerUnits, podUnits, kubeUnits), host.States)
 
 	return Application{
 		ApplicationDetail: contract.ApplicationDetail{
@@ -439,9 +446,23 @@ func serviceNames(groups ...[]quadlet.Unit) []string {
 	return names
 }
 
-// add adds bytes to total, which is nil before the first.
-func add(total *uint64, bytes uint64) *uint64 {
-	sum := bytes
+// restarts sums systemd's NRestarts of services, or is nil when systemd
+// reported it for none of them.
+func restarts(services []string, states []systemd.Unit) *int {
+	var total *int
+
+	for _, service := range services {
+		if n, err := strconv.Atoi(stateOf(states, service)["NRestarts"]); err == nil && n >= 0 {
+			total = add(total, n)
+		}
+	}
+
+	return total
+}
+
+// add adds value to total, which is nil before the first.
+func add[T int | uint64 | float64](total *T, value T) *T {
+	sum := value
 	if total != nil {
 		sum += *total
 	}

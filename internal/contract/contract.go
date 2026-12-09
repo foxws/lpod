@@ -92,6 +92,9 @@ type HostSystem struct {
 	QuadletDir string `json:"quadlet_dir"`
 	// Linger is null as root, where it doesn't apply.
 	Linger *bool `json:"linger"`
+	// SELinux is "enforcing", "permissive" or "disabled", or null when lpod
+	// can't tell.
+	SELinux *string `json:"selinux"`
 }
 
 // HostUnits counts the services of the Quadlets that are active, and that
@@ -158,9 +161,13 @@ type Container struct {
 	Ports []string `json:"ports"`
 	// CPU is a percentage of one core, and Memory is in bytes. Both are
 	// null unless the container runs.
-	CPU       *float64 `json:"cpu"`
-	Memory    *uint64  `json:"memory"`
-	StartedAt Time     `json:"started_at"`
+	CPU    *float64 `json:"cpu"`
+	Memory *uint64  `json:"memory"`
+	// MemoryLimit is the most memory it may use, in bytes: the lower of its
+	// own limit (Memory=) and its service's (MemoryMax=), or null for none.
+	// Like CPU, it's null unless the container runs.
+	MemoryLimit *uint64 `json:"memory_limit"`
+	StartedAt   Time    `json:"started_at"`
 }
 
 // ContainerInspect is what "lpod container NAME inspect --json" prints
@@ -176,8 +183,6 @@ type ContainerInspect struct {
 type ContainerDetail struct {
 	Container
 	CreatedAt Time `json:"created_at"`
-	// MemoryLimit is in bytes, or null for none.
-	MemoryLimit *int64 `json:"memory_limit"`
 	// RestartPolicy is the Quadlet's Restart=, "no" when it has none, or
 	// Podman's own for a container Quadlet doesn't run.
 	RestartPolicy *string `json:"restart_policy"`
@@ -262,7 +267,8 @@ type ContainerStats struct {
 type ContainerUsage struct {
 	// CPU is a percentage of one core.
 	CPU float64 `json:"cpu"`
-	// Memory and MemoryLimit are in bytes.
+	// Memory and MemoryLimit are in bytes. Without a limit, MemoryLimit is
+	// the host's memory, as Podman reports it.
 	Memory      uint64 `json:"memory"`
 	MemoryLimit uint64 `json:"memory_limit"`
 	// NetIn and NetOut are null for a container without a network.
@@ -423,7 +429,8 @@ type QuadletCheck struct {
 }
 
 // HostAccess is one line of a Quadlet that reaches the host: a folder it
-// bind-mounts ("bind"), a command systemd runs on the host ("command"),
+// bind-mounts ("bind"), a host device a container gets with AddDevice=
+// ("device"), a command systemd runs on the host ("command"),
 // arguments Quadlet passes to Podman unchecked ("podman_args"), or a kube's
 // YAML ("kube") or a build's context ("build"), whose paths lpod doesn't
 // read. Value is as the file writes it.
@@ -767,7 +774,16 @@ type Application struct {
 	Containers int      `json:"containers"`
 	Ports      []string `json:"ports"`
 	// Memory is the bytes its running containers use, or null.
-	Memory     *uint64 `json:"memory"`
+	Memory *uint64 `json:"memory"`
+	// CPU is the sum of its running containers' CPU, each a percentage of
+	// one core, so it goes over 100 with more than one busy container. Null
+	// like Memory.
+	CPU *float64 `json:"cpu"`
+	// Restarts sums systemd's NRestarts of its container, pod and kube
+	// services: the restarts systemd made on its own (Restart=) since the
+	// service was last started or restarted by hand, or "systemctl
+	// reset-failed". Null when systemd didn't say.
+	Restarts   *int    `json:"restarts"`
 	AutoUpdate *string `json:"auto_update"`
 	// Labels are the io.foxws.pods.* labels of its Quadlets.
 	Labels map[string]string `json:"labels"`

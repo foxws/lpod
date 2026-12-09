@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"time"
 
@@ -74,6 +75,7 @@ func containerSources() containers.Sources {
 		Systemd: systemdClient,
 		Journal: journal.Reader{User: !rootful(), Run: runner.Exec},
 		Dirs:    quadlet.SearchDirs(rootful()),
+		Root:    os.DirFS("/"),
 	}
 }
 
@@ -124,7 +126,7 @@ func newContainer() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			podmanClient, _ := clients()
 
-			payload, err := containers.Stats(cmd.Context(), podmanClient, args[0], time.Now)
+			payload, err := containers.Stats(cmd.Context(), podmanClient, os.DirFS("/"), args[0], time.Now)
 			if err != nil {
 				return err
 			}

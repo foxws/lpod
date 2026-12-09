@@ -105,6 +105,33 @@ func TestInspect(t *testing.T) {
 	if *got.RestartPolicy != "no" {
 		t.Errorf("got the restart policy %v, want no", *got.RestartPolicy)
 	}
+
+	if got.MemoryLimit != nil {
+		t.Errorf("got the memory limit %d without a root to read it from", *got.MemoryLimit)
+	}
+}
+
+func TestInspectReadsTheMemoryLimit(t *testing.T) {
+	f := &fakeHost{outputs: map[string]string{
+		"podman container inspect -- 1111111111111111":                                       `[{"Id": "1111111111111111", "HostConfig": {"Memory": 1073741824}}]`,
+		"podman stats --no-stream --format {{json .}} -- demo-app":                           `{"Name": "demo-app", "MemUsage": 300, "MemLimit": 1073741824}`,
+		"systemctl --user show --property=Id,NRestarts --timestamp=unix -- demo-app.service": "Id=demo-app.service\nNRestarts=0\n",
+		"podman container inspect -- 3333333333333333":                                       `[{"Id": "3333333333333333", "HostConfig": {"Memory": 268435456}}]`,
+	}}
+	sources := f.sources()
+	sources.Root = limits()
+
+	// Its service's MemoryMax= is lower than its own Memory=...
+	payload, err := Inspect(context.Background(), sources, "demo-app")
+	if err != nil || payload.Container.MemoryLimit == nil || *payload.Container.MemoryLimit != 512<<20 {
+		t.Errorf("got %+v, %v, want the service's 512 MiB", payload.Container.MemoryLimit, err)
+	}
+
+	// One that doesn't run has the limit Podman gave it...
+	payload, err = Inspect(context.Background(), sources, "scratch")
+	if err != nil || payload.Container.MemoryLimit == nil || *payload.Container.MemoryLimit != 256<<20 {
+		t.Errorf("got %+v, %v, want its own 256 MiB", payload.Container.MemoryLimit, err)
+	}
 }
 
 func TestInspectDoesntSampleAContainerThatDoesntRun(t *testing.T) {
@@ -230,13 +257,33 @@ func TestStats(t *testing.T) {
 	}}
 	now := func() time.Time { return time.Unix(1795000000, 0) }
 
-	payload, err := Stats(context.Background(), f.sources().Podman, "111111111111", now)
+	payload, err := Stats(context.Background(), f.sources().Podman, nil, "111111111111", now)
 	if err != nil || payload.Stats.CPU != 2.5 {
 		t.Errorf("got %+v, %v", payload, err)
 	}
 
-	if _, err := Stats(context.Background(), f.sources().Podman, "systemd-glance", now); err == nil || err.Error() != "systemd-glance isn't running, so it has no stats." {
+	if _, err := Stats(context.Background(), f.sources().Podman, nil, "systemd-glance", now); err == nil || err.Error() != "systemd-glance isn't running, so it has no stats." {
 		t.Errorf("got %v, want it refused", err)
+	}
+}
+
+func TestStatsTakesTheLowerMemoryLimit(t *testing.T) {
+	f := &fakeHost{outputs: map[string]string{
+		"podman stats --no-stream --format {{json .}} -- demo-app": `{"Name": "demo-app", "MemLimit": 17179869184}`,
+	}}
+	now := func() time.Time { return time.Unix(1795000000, 0) }
+
+	payload, err := Stats(context.Background(), f.sources().Podman, limits(), "demo-app", now)
+	if err != nil || payload.Stats.MemoryLimit != 512<<20 {
+		t.Errorf("got %+v, %v, want the service's 512 MiB", payload.Stats, err)
+	}
+
+	// Without a limit, it's the host's memory, as Podman reports it...
+	root := limits()
+	delete(root, "sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/demo-app.service/memory.max")
+
+	if payload, _ := Stats(context.Background(), f.sources().Podman, root, "demo-app", now); payload.Stats.MemoryLimit != 16<<30 {
+		t.Errorf("got %d, want the host's memory", payload.Stats.MemoryLimit)
 	}
 }
 

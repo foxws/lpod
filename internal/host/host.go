@@ -5,6 +5,7 @@ package host
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -172,6 +173,7 @@ func system(ctx context.Context, m Machine) contract.HostSystem {
 		Kernel:     contract.String(strings.TrimSpace(string(kernel))),
 		BootedAt:   contract.Time{Time: bootedAt(m.Root)},
 		QuadletDir: HomePath(quadlet.Dir(m.Rootful, m.Getenv), m.Getenv("HOME")),
+		SELinux:    contract.String(selinux(m.Root)),
 	}
 
 	if !m.Rootful {
@@ -183,6 +185,34 @@ func system(ctx context.Context, m Machine) contract.HostSystem {
 	}
 
 	return described
+}
+
+// selinux is SELinux's mode from /sys/fs/selinux/enforce, which the kernel
+// lets every user read: "enforcing" or "permissive", "disabled" without
+// /sys/fs/selinux, as on a kernel without SELinux or a host that turned it
+// off, or "" when lpod can't tell, such as without /sys.
+func selinux(root fs.FS) string {
+	enforce, err := fs.ReadFile(root, "sys/fs/selinux/enforce")
+
+	switch {
+	case err == nil && strings.TrimSpace(string(enforce)) == "1":
+		return "enforcing"
+	case err == nil && strings.TrimSpace(string(enforce)) == "0":
+		return "permissive"
+	case err == nil:
+		return ""
+	}
+
+	// Without selinuxfs on a /sys that's there, SELinux is off...
+	if _, err := fs.Stat(root, "sys/fs/selinux"); !errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+
+	if info, err := fs.Stat(root, "sys/fs"); err != nil || !info.IsDir() {
+		return ""
+	}
+
+	return "disabled"
 }
 
 // HomePath writes path with the home directory as "~".

@@ -6,11 +6,13 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/foxws/lpod/internal/cgroup"
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/journal"
 	"github.com/foxws/lpod/internal/names"
@@ -27,6 +29,9 @@ type Sources struct {
 	Journal journal.Reader
 	// Dirs are where Quadlet reads drop-ins from (see quadlet.SearchDirs).
 	Dirs []string
+	// Root is the file system the memory limit is read from (/proc and
+	// /sys/fs/cgroup), or nil to read only what Podman says.
+	Root fs.FS
 }
 
 // found is the container a command was asked about.
@@ -110,6 +115,10 @@ func Inspect(ctx context.Context, sources Sources, name string) (contract.Contai
 	if container.State == "running" {
 		if stat, err := sources.Podman.StatsOf(ctx, container.Summary.Name); err == nil {
 			container.Summary.CPU, container.Summary.Memory = &stat.CPU, &stat.MemUsage
+
+			if sources.Root != nil {
+				container.Summary.MemoryLimit = cgroup.Limit(stat.MemLimit, cgroup.MemoryMax(sources.Root, container.Pid), cgroup.MemTotal(sources.Root))
+			}
 		}
 	}
 
@@ -153,8 +162,11 @@ func Detail(summary contract.Container, inspected podman.Inspected, unit *quadle
 		Environment: []contract.EnvironmentVariable{},
 	}
 
-	if inspected.HostConfig.Memory > 0 {
-		detail.MemoryLimit = &inspected.HostConfig.Memory
+	// A container that doesn't run, or whose stats lpod couldn't read, has
+	// the limit Podman gave it (Memory=)...
+	if detail.MemoryLimit == nil && inspected.HostConfig.Memory > 0 {
+		limit := uint64(inspected.HostConfig.Memory)
+		detail.MemoryLimit = &limit
 	}
 
 	if restarts >= 0 {
@@ -318,8 +330,9 @@ func errNotRunning(name string) error {
 }
 
 // Stats samples what the container name uses, once, for "lpod container
-// NAME stats --json". now is the time of the sample.
-func Stats(ctx context.Context, client podman.Client, name string, now func() time.Time) (contract.ContainerStats, error) {
+// NAME stats --json". now is the time of the sample. The memory limit is
+// the lower of Podman's and its cgroups' in root, when root isn't nil.
+func Stats(ctx context.Context, client podman.Client, root fs.FS, name string, now func() time.Time) (contract.ContainerStats, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -337,7 +350,17 @@ func Stats(ctx context.Context, client podman.Client, name string, now func() ti
 		return contract.ContainerStats{}, err
 	}
 
-	return contract.ContainerStats{Contract: contract.Current, Stats: Usage(stat, now())}, nil
+	usage := Usage(stat, now())
+
+	// memory_limit is a number in the contract, so without a limit it
+	// stays the host's memory, as Podman reports it...
+	if root != nil {
+		if limit := cgroup.MemoryMax(root, container.Pid); limit > 0 && limit < usage.MemoryLimit {
+			usage.MemoryLimit = limit
+		}
+	}
+
+	return contract.ContainerStats{Contract: contract.Current, Stats: usage}, nil
 }
 
 // Usage is stat as the contract has it, sampled at sampledAt.

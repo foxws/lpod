@@ -207,6 +207,10 @@ check ".disk.path == \"${LPOD_TEST_HOST}/storage\" and .disk.total > 0 and .disk
 check '.containers == {"running": 3, "total": 5}'
 check '.system | .storage_driver == "overlay" and .network_backend == "netavark" and .kernel != null'
 check ".system.quadlet_dir == \"${XDG_CONFIG_HOME}/containers/systemd\""
+
+# SELinux's mode comes from the real /sys of the machine the tests run on, so
+# only its values are checked, and the Go tests cover each...
+check '.system.selinux | . == null or IN("enforcing", "permissive", "disabled")'
 keeps_contract host '.'
 calls_like "^podman info" 1
 calls_like "^podman ps" 1
@@ -326,6 +330,12 @@ lpod containers --json
 check 'first(.containers[] | select(.name == "demo-app")) | .application == "demo" and .cpu == 2.5 and .memory == 300000000 and .health == "healthy"'
 check 'first(.containers[] | select(.name == "systemd-glance")) | .application == "glance" and .cpu == null and .exit_code == 1'
 check 'first(.containers[] | select(.name == "scratch")) | .application == null and .unit == null'
+
+# Podman reports the host's memory as the limit of a container without one,
+# here more than any machine the tests run on has, so it's null...
+check 'first(.containers[] | select(.name == "demo-app")).memory_limit == 1073741824'
+check 'first(.containers[] | select(.name == "demo-valkey")).memory_limit == null'
+check 'first(.containers[] | select(.name == "systemd-glance")).memory_limit == null'
 keeps_contract containers '.containers[0]'
 calls "$PODMAN_STATS" 1
 calls "$QUADLET_LIST" 1
@@ -431,7 +441,7 @@ calls_like "^podman stats" 0
 
 test_case "container NAME stats samples one running container"
 lpod container demo-app stats --json
-check '.stats | .cpu == 2.5 and .memory == 300000000 and (.sampled_at | test("^[0-9-]+T[0-9:]+\\+00:00$"))'
+check '.stats | .cpu == 2.5 and .memory == 300000000 and .memory_limit == 1073741824 and (.sampled_at | test("^[0-9-]+T[0-9:]+\\+00:00$"))'
 keeps_contract container-stats '.stats'
 lpod_status container systemd-glance stats --json
 exited_with 1
@@ -449,7 +459,10 @@ test_case "apps"
 lpod apps --json
 check 'first(.applications[] | select(.name == "demo")) | .status == "running" and .kind == "container" and .memory == 320000000 and .containers == 2 and .ports == ["0.0.0.0:8000->8080/tcp"]'
 check 'first(.applications[] | select(.name == "glance")) | .status == "failed" and .error == "Error: config: glance.yml: no such file or directory"'
+check 'first(.applications[] | select(.name == "demo")) | .cpu == 3 and .restarts == 0'
+check 'first(.applications[] | select(.name == "glance")) | .cpu == null and .restarts == 3'
 keeps_contract apps '.applications[0]'
+calls "systemctl --user show --property=Id,ActiveState,SubState,Result,StateChangeTimestamp,NRestarts --timestamp=unix -- demo-app.service demo-valkey.service glance.service" 1
 calls "$QUADLET_LIST" 1
 calls "$PODMAN_PS" 1
 calls "$PODMAN_STATS" 1
@@ -861,12 +874,13 @@ check '. == {"contract": 1, "valid": true, "errors": [], "units": ["hello.servic
 
 test_case "quadlet check shows what the files reach on the host, and refuses none of it"
 lpod quadlet check --stdin --json <<< '{"files": [
-    {"name": "web.container", "content": "[Container]\nImage=docker.io/library/nginx\nVolume=web-cache:/cache\nVolume=%h/Code:/app:Z\nPodmanArgs=-v /:/host\n\n[Service]\nExecStartPre=/bin/true\n"},
+    {"name": "web.container", "content": "[Container]\nImage=docker.io/library/nginx\nVolume=web-cache:/cache\nVolume=%h/Code:/app:Z\nAddDevice=/dev/dri\nPodmanArgs=-v /:/host\n\n[Service]\nExecStartPre=/bin/true\n"},
     {"name": "web-data.volume", "content": "[Volume]\nType=none\nOptions=bind\nDevice=%h/data\n"}
 ]}'
 check '.valid and .units == ["web.service", "web-data-volume.service"]'
 check '[.host_access[] | [.file, .kind, .key, .value]] == [
     ["web.container", "bind", "Volume", "%h/Code:/app:Z"],
+    ["web.container", "device", "AddDevice", "/dev/dri"],
     ["web.container", "podman_args", "PodmanArgs", "-v /:/host"],
     ["web.container", "command", "ExecStartPre", "/bin/true"],
     ["web-data.volume", "bind", "Device", "%h/data"]

@@ -71,7 +71,7 @@ func newListings() []*cobra.Command {
 	}), "images"))
 
 	containersListing := newListing("containers", "List the containers, with their applications and use", func(ctx context.Context, client podman.Client) (any, error) {
-		return containers.List(ctx, client)
+		return containers.List(ctx, client, os.DirFS("/"))
 	})
 
 	containersListing.AddCommand(protect(newListing("prune", "Remove every stopped container", func(ctx context.Context, client podman.Client) (any, error) {

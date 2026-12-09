@@ -13,6 +13,8 @@
             "containers": 4,
             "ports": ["0.0.0.0:2283->2283/tcp"],
             "memory": 2254857830,
+            "cpu": 187.4,
+            "restarts": 0,
             "auto_update": "registry",
             "labels": {
                 "io.foxws.pods.description": "Self-hosted photo library",
@@ -31,6 +33,8 @@
             "containers": 1,
             "ports": ["0.0.0.0:8080->80/tcp"],
             "memory": 50331648,
+            "cpu": 0.3,
+            "restarts": 0,
             "auto_update": "registry",
             "labels": {}
         },
@@ -46,6 +50,8 @@
             "containers": 3,
             "ports": ["0.0.0.0:8000->8000/tcp"],
             "memory": 954204160,
+            "cpu": 4.2,
+            "restarts": 2,
             "auto_update": null,
             "labels": {}
         },
@@ -61,6 +67,8 @@
             "containers": 1,
             "ports": ["0.0.0.0:3000->3000/tcp", "0.0.0.0:2222->22/tcp"],
             "memory": 325058560,
+            "cpu": 1.1,
+            "restarts": 0,
             "auto_update": "registry",
             "labels": {}
         },
@@ -76,6 +84,8 @@
             "containers": 1,
             "ports": [],
             "memory": null,
+            "cpu": null,
+            "restarts": 5,
             "auto_update": "registry",
             "labels": {},
             "error": "Secret ha-mqtt-password does not exist"
@@ -92,6 +102,8 @@
             "containers": 1,
             "ports": ["0.0.0.0:8096->8096/tcp"],
             "memory": null,
+            "cpu": null,
+            "restarts": null,
             "auto_update": null,
             "labels": {}
         }
