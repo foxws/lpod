@@ -4,13 +4,13 @@ package version
 import (
 	"context"
 	"os"
-	"os/exec"
 	"os/user"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/foxws/lpod/internal/contract"
+	"github.com/foxws/lpod/internal/runner"
 )
 
 // Host is what Collect reads from the host. Tests replace its functions
@@ -140,9 +140,10 @@ func systemdVersion(out string) string {
 	return fields[1]
 }
 
-// run runs name with args, and returns its stdout.
+// run runs name with args through runner.Exec, as lpod's other commands
+// run, and returns its stdout.
 func run(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+	out, err := runner.Exec(ctx, name, args...)
 
 	return string(out), err
 }

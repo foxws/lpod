@@ -10,7 +10,24 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"time"
 )
+
+// waitDelay is how long a command's pipes may stay open after it exited or
+// was killed, such as by a process it started that still holds them, as
+// git's remote helpers and ssh can. Without it, a command killed on its
+// timeout could still hang lpod, and the command Pods runs over SSH. Tests
+// shorten it.
+var waitDelay = 5 * time.Second
+
+// command is name with args, killed when ctx ends, which never waits more
+// than waitDelay for its pipes after that.
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = waitDelay
+
+	return cmd
+}
 
 // Func runs name with args and returns its stdout. An error carries what the
 // command printed on stderr.
@@ -21,11 +38,11 @@ type Func func(ctx context.Context, name string, args ...string) ([]byte, error)
 func Exec(ctx context.Context, name string, args ...string) ([]byte, error) {
 	var stderr bytes.Buffer
 
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := command(ctx, name, args...)
 	cmd.Stderr = &stderr
 
 	out, err := cmd.Output()
-	if err != nil {
+	if err = exited(err); err != nil {
 		return out, failure(name, args, stderr.String(), err)
 	}
 
@@ -40,11 +57,11 @@ func Combined(ctx context.Context, name string, args ...string) ([]byte, error) 
 
 	// With the same writer for both, os/exec copies them in one goroutine,
 	// so the lines stay in order...
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := command(ctx, name, args...)
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 
-	if err := cmd.Run(); err != nil {
+	if err := exited(cmd.Run()); err != nil {
 		return out.Bytes(), failure(name, args, out.String(), err)
 	}
 
@@ -59,10 +76,10 @@ type StreamFunc func(ctx context.Context, stdin io.Reader, stdout, stderr io.Wri
 // Stream runs the command on the host, for a command whose input and output
 // are the user's, such as "podman exec".
 func Stream(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) (int, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := command(ctx, name, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 
-	err := cmd.Run()
+	err := exited(cmd.Run())
 
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() >= 0 {
@@ -72,6 +89,17 @@ func Stream(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name
 	}
 
 	return 0, nil
+}
+
+// exited is err of a command that ran, without exec.ErrWaitDelay: the
+// command exited with 0, and only a process it left behind held its output
+// open past waitDelay, so what it printed is all there is.
+func exited(err error) error {
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+
+	return err
 }
 
 // Error is a command that failed. Its message says why, and Code is the
