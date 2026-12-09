@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/foxws/lpod/internal/containers"
@@ -108,7 +109,27 @@ func Find(ctx context.Context, sources Sources, name string) (Application, error
 // returns, or of every unit when it returns nil.
 func read(ctx context.Context, sources Sources, pick func([]quadlet.Unit) []quadlet.Unit) ([]Application, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+
+	// podman ps and podman stats don't need the Quadlets, so they run while
+	// lpod reads the Quadlets and their units, and the listing takes as long
+	// as the slowest of them rather than all of them in turn. Like Laravel's
+	// Concurrency::run, wg.Go starts each, and wg.Wait waits for them...
+	var wg sync.WaitGroup
+	var ps []podman.Container
+	var psErr error
+	var stats []podman.Stat
+
+	wg.Go(func() { ps, psErr = sources.Podman.Containers(ctx) })
+
+	// Without the stats, CPU and memory are null...
+	wg.Go(func() { stats, _ = sources.Podman.Stats(ctx) })
+
+	// On an error, the others are stopped and waited for, so none outlives
+	// the command...
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
 
 	quadlets, err := sources.Podman.Quadlets(ctx)
 	if err != nil {
@@ -132,13 +153,12 @@ func read(ctx context.Context, sources Sources, pick func([]quadlet.Unit) []quad
 	// Without the states, the applications still show, as "unknown"...
 	host.States, _ = sources.Systemd.Show(ctx, services, "ActiveState", "SubState", "Result", "StateChangeTimestamp", "NRestarts")
 
-	ps, err := sources.Podman.Containers(ctx)
-	if err != nil {
-		return nil, err
+	wg.Wait()
+
+	if psErr != nil {
+		return nil, psErr
 	}
 
-	// Without the stats, CPU and memory are null...
-	stats, _ := sources.Podman.Stats(ctx)
 	host.Containers = containers.Build(containers.Host{Containers: ps, Quadlets: quadlets, Stats: stats})
 	applications := Build(host)
 
