@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/journal"
@@ -176,5 +179,56 @@ func TestFindTakesAQuadletOfTheApplication(t *testing.T) {
 
 	if _, err := Find(context.Background(), sources, "lone"); err == nil || err.Error() != "lone has no container, pod or kube Quadlet." {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestListReadsPodmanAtTheSameTime(t *testing.T) {
+	var started sync.WaitGroup
+	started.Add(3)
+
+	// podman quadlet list, ps and stats each wait for the other two to
+	// start, which only happens when they run at the same time...
+	all := make(chan struct{})
+	go func() {
+		started.Wait()
+		close(all)
+	}()
+
+	run := func(_ context.Context, name string, _ ...string) ([]byte, error) {
+		if name != "podman" {
+			return nil, nil
+		}
+
+		started.Done()
+
+		select {
+		case <-all:
+			return []byte("[]"), nil
+		case <-time.After(5 * time.Second):
+			return nil, errors.New("podman's commands ran one after another")
+		}
+	}
+
+	sources := Sources{Podman: podman.Client{Binary: "podman", Run: run}, Systemd: systemd.New(false, run), Journal: journal.Reader{Run: run}}
+
+	if _, err := List(context.Background(), sources); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestListStopsWhenPsFails(t *testing.T) {
+	failure := errors.New("podman ps: Error: database is locked")
+	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if name == "podman" && args[0] == "ps" {
+			return nil, failure
+		}
+
+		return []byte("[]"), nil
+	}
+
+	sources := Sources{Podman: podman.Client{Binary: "podman", Run: run}, Systemd: systemd.New(false, run), Journal: journal.Reader{Run: run}}
+
+	if _, err := List(context.Background(), sources); !errors.Is(err, failure) {
+		t.Errorf("got %v, want %v", err, failure)
 	}
 }

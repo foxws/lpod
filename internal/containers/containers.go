@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/foxws/lpod/internal/cgroup"
@@ -40,19 +41,22 @@ func List(ctx context.Context, client podman.Client, root fs.FS) (contract.Conta
 	defer cancel()
 
 	host := Host{Root: root}
-	var err error
+	var psErr, quadletsErr error
 
-	if host.Containers, err = client.Containers(ctx); err != nil {
-		return contract.Containers{}, err
-	}
-
-	if host.Quadlets, err = client.Quadlets(ctx); err != nil {
-		return contract.Containers{}, err
-	}
+	// The three don't need each other, so they run at the same time, and
+	// the listing takes as long as the slowest, podman stats...
+	var wg sync.WaitGroup
+	wg.Go(func() { host.Containers, psErr = client.Containers(ctx) })
+	wg.Go(func() { host.Quadlets, quadletsErr = client.Quadlets(ctx) })
 
 	// Without the stats, as on a host whose cgroups don't allow them, the
 	// list is still worth showing...
-	host.Stats, _ = client.Stats(ctx)
+	wg.Go(func() { host.Stats, _ = client.Stats(ctx) })
+	wg.Wait()
+
+	if err := cmp.Or(psErr, quadletsErr); err != nil {
+		return contract.Containers{}, err
+	}
 
 	return contract.Containers{Contract: contract.Current, Containers: Build(host)}, nil
 }

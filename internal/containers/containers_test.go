@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/foxws/lpod/internal/podman"
 )
@@ -133,8 +135,11 @@ func TestHealth(t *testing.T) {
 
 func TestListShowsContainersWithoutStats(t *testing.T) {
 	var calls []string
+	var mu sync.Mutex
 	client := podman.Client{Binary: "podman", Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		mu.Lock()
 		calls = append(calls, strings.Join(append([]string{name}, args...), " "))
+		mu.Unlock()
 
 		if args[0] == "stats" {
 			return nil, errors.New("podman stats: Error: cgroups v1 isn't supported")
@@ -146,6 +151,34 @@ func TestListShowsContainersWithoutStats(t *testing.T) {
 	payload, err := List(context.Background(), client, fstest.MapFS{})
 	if err != nil || payload.Contract != 1 || len(calls) != 3 {
 		t.Errorf("got %+v and %v after %q", payload, err, calls)
+	}
+}
+
+func TestListRunsPodmansCommandsAtTheSameTime(t *testing.T) {
+	var started sync.WaitGroup
+	started.Add(3)
+
+	// Each command waits for the other two to start, which only happens
+	// when they run at the same time...
+	all := make(chan struct{})
+	go func() {
+		started.Wait()
+		close(all)
+	}()
+
+	client := podman.Client{Binary: "podman", Run: func(context.Context, string, ...string) ([]byte, error) {
+		started.Done()
+
+		select {
+		case <-all:
+			return []byte(`[]`), nil
+		case <-time.After(5 * time.Second):
+			return nil, errors.New("the commands ran one after another")
+		}
+	}}
+
+	if _, err := List(context.Background(), client, nil); err != nil {
+		t.Error(err)
 	}
 }
 
