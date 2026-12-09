@@ -771,7 +771,16 @@ type Application struct {
 	Containers int      `json:"containers"`
 	Ports      []string `json:"ports"`
 	// Memory is the bytes its running containers use, or null.
-	Memory     *uint64 `json:"memory"`
+	Memory *uint64 `json:"memory"`
+	// CPU is the sum of its running containers' CPU, each a percentage of
+	// one core, so it goes over 100 with more than one busy container. Null
+	// like Memory.
+	CPU *float64 `json:"cpu"`
+	// Restarts sums systemd's NRestarts of its container, pod and kube
+	// services: the restarts systemd made on its own (Restart=) since the
+	// service was last started or restarted by hand, or "systemctl
+	// reset-failed". Null when systemd didn't say.
+	Restarts   *int    `json:"restarts"`
 	AutoUpdate *string `json:"auto_update"`
 	// Labels are the io.foxws.pods.* labels of its Quadlets.
 	Labels map[string]string `json:"labels"`

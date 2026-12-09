@@ -38,6 +38,8 @@ func text(s string) *string { return &s }
 
 func bytesOf(n uint64) *uint64 { return &n }
 
+func percent(n float64) *float64 { return &n }
+
 // host has immich, a .pod with a server built from a .build and a valkey,
 // and paperless, a .kube.
 func host() Host {
@@ -57,12 +59,13 @@ func host() Host {
 		Units: units,
 		All:   units,
 		States: []systemd.Unit{
-			{"Id": "immich-pod.service", "ActiveState": "active", "Result": "success", "StateChangeTimestamp": "@1795000000"},
-			{"Id": "immich-server.service", "ActiveState": "active"},
-			{"Id": "immich-valkey.service", "ActiveState": "inactive"},
+			{"Id": "immich-pod.service", "ActiveState": "active", "Result": "success", "StateChangeTimestamp": "@1795000000", "NRestarts": "0"},
+			{"Id": "immich-server.service", "ActiveState": "active", "NRestarts": "2"},
+			{"Id": "immich-valkey.service", "ActiveState": "active", "NRestarts": "1"},
 		},
 		Containers: []contract.Container{
-			{Name: "immich-server", Image: "localhost/immich-server:dev", State: "running", Unit: text("immich-server.service"), CPU: new(float64), Memory: bytesOf(100)},
+			{Name: "immich-server", Image: "localhost/immich-server:dev", State: "running", Unit: text("immich-server.service"), CPU: percent(95.5), Memory: bytesOf(100)},
+			{Name: "systemd-immich-valkey", Image: "docker.io/valkey/valkey:8", State: "running", Unit: text("immich-valkey.service"), CPU: percent(30), Memory: bytesOf(20)},
 			{Name: "paperless-web", Image: "paperless:2", State: "running", Unit: text("paperless.service"), Memory: bytesOf(50)},
 			{Name: "paperless-db", Image: "postgres:16", State: "exited", Unit: text("paperless.service")},
 		},
@@ -77,14 +80,20 @@ func TestBuild(t *testing.T) {
 	}
 
 	want := `{"name":"immich","unit":"immich-pod.service","kind":"pod","status":"running","result":"success","since":"2026-11-18T11:06:40+00:00",` +
-		`"image":"localhost/immich-server:dev","pods":1,"containers":2,"ports":["0.0.0.0:2283->2283/tcp","127.0.0.1:6379->6379/tcp"],"memory":100,"auto_update":"registry",` +
+		`"image":"localhost/immich-server:dev","pods":1,"containers":2,"ports":["0.0.0.0:2283->2283/tcp","127.0.0.1:6379->6379/tcp"],"memory":120,"cpu":125.5,"restarts":3,"auto_update":"registry",` +
 		`"labels":{"io.foxws.pods.description":"Self-hosted photos","io.foxws.pods.url":"https://photos.test"},` +
 		`"path":"/q/immich","volumes":[{"name":"immich-library","size":null}],"secrets":["immich-db-password"],` +
-		`"items":[{"name":"immich-server","image":"localhost/immich-server:dev","state":"running","cpu":0,"memory":100},` +
-		`{"name":"systemd-immich-valkey","image":"docker.io/valkey/valkey:8","state":"inactive","cpu":null,"memory":null}]}`
+		`"items":[{"name":"immich-server","image":"localhost/immich-server:dev","state":"running","cpu":95.5,"memory":100},` +
+		`{"name":"systemd-immich-valkey","image":"docker.io/valkey/valkey:8","state":"running","cpu":30,"memory":20}]}`
 
 	if got := encode(t, apps[0].ApplicationDetail); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+
+	// paperless runs a container without stats, and systemd didn't say
+	// how often its service restarted...
+	if paperless := apps[1].Application; paperless.CPU != nil || paperless.Restarts != nil || *paperless.Memory != 50 {
+		t.Errorf("got paperless cpu %v, restarts %v, memory %v, want null, null and 50", paperless.CPU, paperless.Restarts, *paperless.Memory)
 	}
 
 	if got := strings.Join(apps[0].Services, " "); got != "immich-server.service immich-valkey.service immich-pod.service" {

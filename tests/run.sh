@@ -453,7 +453,10 @@ test_case "apps"
 lpod apps --json
 check 'first(.applications[] | select(.name == "demo")) | .status == "running" and .kind == "container" and .memory == 320000000 and .containers == 2 and .ports == ["0.0.0.0:8000->8080/tcp"]'
 check 'first(.applications[] | select(.name == "glance")) | .status == "failed" and .error == "Error: config: glance.yml: no such file or directory"'
+check 'first(.applications[] | select(.name == "demo")) | .cpu == 3 and .restarts == 0'
+check 'first(.applications[] | select(.name == "glance")) | .cpu == null and .restarts == 3'
 keeps_contract apps '.applications[0]'
+calls "systemctl --user show --property=Id,ActiveState,SubState,Result,StateChangeTimestamp,NRestarts --timestamp=unix -- demo-app.service demo-valkey.service glance.service" 1
 calls "$QUADLET_LIST" 1
 calls "$PODMAN_PS" 1
 calls "$PODMAN_STATS" 1
