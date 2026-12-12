@@ -1,7 +1,7 @@
 # The development container for lpod, for VS Code Dev Containers with Podman
-# (see devcontainer.json): Go, shellcheck, jq and gh, and Claude Code. It has
-# no Podman or systemd of its own, so tests/run.sh uses its stand-ins, and
-# real hosts are tried over SSH.
+# (see devcontainer.json): Go, gopls, golangci-lint, govulncheck,
+# shellcheck, jq and gh, and Claude Code. It has no Podman or systemd of its
+# own, so tests/run.sh uses its stand-ins, and real hosts are tried over SSH.
 ARG GO_VERSION=1.27.5
 
 FROM docker.io/library/golang:${GO_VERSION}-trixie
@@ -28,6 +28,16 @@ ENV PATH="${PATH}:/home/docker/go/bin:/home/docker/.local/bin"
 # against the Go checksum database.
 ARG GOLANGCI_LINT_VERSION=v2.15.0
 RUN go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
+
+# govulncheck at the version CI runs, so "govulncheck ./..." checks the
+# dependencies before a push, as CI does after it.
+ARG GOVULNCHECK_VERSION=v1.9.0
+RUN go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+
+# gopls, which the Go extension runs, so a new container doesn't ask to
+# install it. The extension offers a newer one when there is.
+ARG GOPLS_VERSION=v0.24.0
+RUN go install "golang.org/x/tools/gopls@${GOPLS_VERSION}"
 
 # Claude Code through its native installer, which keeps the binary in
 # ~/.local, so it survives the ~/.claude bind mount. Set CLAUDE_CLI=false to

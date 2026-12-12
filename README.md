@@ -50,7 +50,7 @@ Builds lpod from the checkout, and runs its `--json` commands against stand-ins 
 
 The Go code has its own tests too: `go test ./...`.
 
-The [development container](stubs/devcontainer) has Go, shellcheck, jq and gh. Copy it to `.devcontainer/`, which Git ignores, so you can uncomment the mounts you want without committing them, and open the repository in it:
+The [development container](stubs/devcontainer) has Go, golangci-lint, govulncheck, shellcheck, jq and gh. Copy it to `.devcontainer/`, which Git ignores, so you can uncomment the mounts you want without committing them, and open the repository in it:
 
 ```bash
 cp -r stubs/devcontainer .devcontainer
