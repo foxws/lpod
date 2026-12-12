@@ -2,7 +2,7 @@
 # (see devcontainer.json): Go, shellcheck, jq and gh, and Claude Code. It has
 # no Podman or systemd of its own, so tests/run.sh uses its stand-ins, and
 # real hosts are tried over SSH.
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 FROM docker.io/library/golang:${GO_VERSION}-trixie
 
