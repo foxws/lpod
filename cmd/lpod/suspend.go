@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -138,7 +140,10 @@ func newAppSuspend() *cobra.Command {
 
 // newSuspendTick returns the hidden "lpod APP suspend tick --json", which
 // decides what to do now and does it, or with visited, "wake --json", which
-// decides as after a visit. It prints the decision, for the journal.
+// decides as after a visit. Its units run it every minute, so it prints
+// only a decision it acts on, a pause or a wake, as one line of JSON for
+// the journal, starting with "<5>" so systemd logs it as a notice. A keep
+// prints nothing: the state keeps it, for "suspend status".
 func newSuspendTick(name string, visited bool) *cobra.Command {
 	return &cobra.Command{
 		Use:    name + " APP --json",
@@ -151,7 +156,7 @@ func newSuspendTick(name string, visited bool) *cobra.Command {
 			}
 
 			decision, err := suspendMachine().Tick(cmd.Context(), suspendApp(app), visited)
-			if err != nil {
+			if err != nil || decision.Action == suspend.Keep {
 				return err
 			}
 
@@ -160,7 +165,14 @@ func newSuspendTick(name string, visited bool) *cobra.Command {
 				containers = []string{}
 			}
 
-			return contract.Write(cmd.OutOrStdout(), struct {
+			if _, err := io.WriteString(cmd.OutOrStdout(), "<5>"); err != nil {
+				return err
+			}
+
+			encoder := json.NewEncoder(cmd.OutOrStdout())
+			encoder.SetEscapeHTML(false)
+
+			return encoder.Encode(struct {
 				Contract int `json:"contract"`
 				contract.SuspendDecision
 			}{contract.Current, contract.SuspendDecision{Action: string(decision.Action), Containers: containers, Reason: decision.Reason, At: contract.Time{Time: decision.At}}})

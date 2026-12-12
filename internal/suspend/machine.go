@@ -287,6 +287,10 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 	}
 	defer unlock()
 
+	if err := m.refresh(ctx, app.Name, *settings); err != nil {
+		return Decision{}, err
+	}
+
 	state, err := LoadState(path, settings.ID)
 	if err != nil {
 		return Decision{}, err
@@ -384,6 +388,40 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 	}
 
 	return decision, m.restart(ctx, app, paused, stopped)
+}
+
+// refresh writes the units of the application app's suspend again when
+// they aren't what Units writes for settings now, such as ones an older
+// lpod wrote, or that run lpod from a path it moved from, and reloads
+// systemd. Only "suspend enable" wrote them before, so the timer's tick
+// keeps them up to date. While nothing changes, it only reads them.
+func (m Machine) refresh(ctx context.Context, app string, settings Settings) error {
+	// Units that run lpod from nowhere would never tick again...
+	if m.Executable == "" {
+		return nil
+	}
+
+	changed := false
+
+	for name, content := range Units(app, settings, m.Executable) {
+		path := filepath.Join(m.UnitDir, name)
+
+		if current, err := os.ReadFile(path); err == nil && string(current) == content {
+			continue
+		}
+
+		if err := atomicfile.Write(path, content); err != nil {
+			return err
+		}
+
+		changed = true
+	}
+
+	if !changed {
+		return nil
+	}
+
+	return m.Systemd.DaemonReload(ctx)
 }
 
 // stopped returns the units of up, which ran before a pause, that are down
@@ -585,11 +623,15 @@ func (m Machine) act(ctx context.Context, app Application, decision Decision) er
 }
 
 // Units are the units of the application app's suspend with settings,
-// which run lpod at executable, by their file names.
+// which run lpod at executable, by their file names. The services log at
+// notice and above only, which drops systemd's "Starting" and "Finished"
+// lines, every minute: tick and wake print a decision they act on with
+// "<5>", and anything else they print, such as an error, is an error.
 func Units(app string, settings Settings, executable string) map[string]string {
 	stored, _ := json.Marshal(settings)
 	header := "# Written by \"lpod " + app + " suspend enable\". See \"Suspend\" in lpod's docs/commands.md.\n"
 	lpod := systemdWord(executable) + " " + app + " suspend "
+	logging := "LogLevelMax=notice\nSyslogLevel=err\n"
 
 	return map[string]string{
 		timerUnit(app): header + prefix + string(stored) + "\n" +
@@ -598,10 +640,10 @@ func Units(app string, settings Settings, executable string) map[string]string {
 			"[Install]\nWantedBy=timers.target\n",
 		serviceUnit(app): header +
 			"[Unit]\nDescription=" + app + " suspend check\n\n" +
-			"[Service]\nType=oneshot\nExecStart=" + lpod + "tick --json\n",
+			"[Service]\nType=oneshot\nExecStart=" + lpod + "tick --json\n" + logging,
 		wakeUnit(app): header +
 			"[Unit]\nDescription=" + app + " suspend wake\n\n" +
-			"[Service]\nType=oneshot\nExecStart=" + lpod + "wake --json\n",
+			"[Service]\nType=oneshot\nExecStart=" + lpod + "wake --json\n" + logging,
 		PathUnit(app): header +
 			"[Unit]\nDescription=" + app + " suspend visits\n\n" +
 			"[Path]\nPathModified=" + settings.Visits + "\nUnit=" + wakeUnit(app) + "\n",

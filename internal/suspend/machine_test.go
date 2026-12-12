@@ -197,6 +197,43 @@ func TestEnableWritesTheUnitsAndStartsTheTimer(t *testing.T) {
 	}
 }
 
+func TestTickWritesUnitsThatAreOutOfDate(t *testing.T) {
+	h := newFakeHost(t)
+	h.enable(t, horizonAndVite)
+	h.active["demo-horizon.service"], h.active["demo-vite.service"] = false, false
+
+	service := filepath.Join(h.units, "demo-suspend.service")
+	old := "[Service]\nType=oneshot\nExecStart=\"/old/lpod\" demo suspend tick --json\n"
+
+	if err := os.WriteFile(service, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := h.machine().Tick(context.Background(), demo, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Contains(h.calls, "systemctl --user daemon-reload") {
+		t.Errorf("calls: %v", h.calls)
+	}
+
+	written, _ := os.ReadFile(service)
+	if !strings.Contains(string(written), "ExecStart=\"/home/me/.local/bin/lpod\" demo suspend tick --json\nLogLevelMax=notice\nSyslogLevel=err\n") {
+		t.Errorf("service:\n%s", written)
+	}
+
+	// Once they're up to date, a tick only reads them...
+	h.calls = nil
+
+	if _, err := h.machine().Tick(context.Background(), demo, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if slices.Contains(h.calls, "systemctl --user daemon-reload") {
+		t.Errorf("calls: %v", h.calls)
+	}
+}
+
 func TestEnableRefusesWhatCheckRefuses(t *testing.T) {
 	h := newFakeHost(t)
 
