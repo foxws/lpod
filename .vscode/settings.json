@@ -15,14 +15,16 @@
     "shellcheck.run": "onSave",
 
     // Go: gofmt and organised imports on save, and golangci-lint with this
-    // repository's .golangci.yml.
+    // repository's .golangci.yml. "golangci-lint" is the binary the development
+    // container installs at CI's version, which the extension sees is v2.
+    // "golangci-lint-v2" would make it install its own, at the latest version.
     "[go]": {
         "editor.formatOnSave": true,
         "editor.codeActionsOnSave": {
             "source.organizeImports": "explicit"
         }
     },
-    "go.lintTool": "golangci-lint-v2",
+    "go.lintTool": "golangci-lint",
     "go.lintOnSave": "package",
     "go.testFlags": ["-race"],
     "gopls": {
