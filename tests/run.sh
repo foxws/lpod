@@ -161,6 +161,29 @@ function add_quadlet {
     mv "${WORK}/quadlet-list.json" "${LPOD_TEST_HOST}/quadlet-list.json"
 }
 
+# Checks that OUTPUT is one line that starts with "<5>", as suspend's tick
+# and wake print a decision for the journal, and takes the "<5>" off, so
+# check can read the JSON after it...
+function notice {
+    if [ "$(wc -l <<< "$OUTPUT")" -eq 1 ] && [ "${OUTPUT#<5>\{}" != "$OUTPUT" ]; then
+        pass
+    else
+        fail "expected one line that starts with <5>{, got: ${OUTPUT}"
+    fi
+
+    OUTPUT="${OUTPUT#<5>}"
+}
+
+# Checks that OUTPUT is empty, as suspend's tick and wake print nothing for
+# a keep...
+function prints_nothing {
+    if [ -z "$OUTPUT" ]; then
+        pass
+    else
+        fail "expected no output, got: ${OUTPUT}"
+    fi
+}
+
 # Forgets the calls so far, to count those of the next command only...
 function forget_calls {
     : > "$LPOD_TEST_LOG"
@@ -1462,6 +1485,12 @@ for UNIT in demo-suspend.timer demo-suspend.service demo-suspend-wake.service de
 done
 
 holds "demo-suspend.service doesn't run tick" grep -qx "ExecStart=\"${LPOD}\" demo suspend tick --json" "${SUSPEND_UNITS}/demo-suspend.service"
+
+for UNIT in demo-suspend.service demo-suspend-wake.service; do
+    holds "${UNIT} logs below notice" grep -qx "LogLevelMax=notice" "${SUSPEND_UNITS}/${UNIT}"
+    holds "${UNIT} doesn't log its errors as errors" grep -qx "SyslogLevel=err" "${SUSPEND_UNITS}/${UNIT}"
+done
+
 holds "demo-suspend.path doesn't watch the visits" grep -qx "PathModified=${VISITS}" "${SUSPEND_UNITS}/demo-suspend.path"
 lpod demo suspend status --json
 # shellcheck disable=SC2016 # $ENV is jq's...
@@ -1508,16 +1537,19 @@ calls_like "^systemctl --user --no-block start (-- )?demo-valkey.service$" 1
 test_case "APP suspend tick pauses the containers once it's quiet, and wake starts them again"
 lpod demo suspend enable --stdin --json <<< "$SUSPEND"
 forget_calls
-lpod demo suspend tick --json && check '.action == "pause" and .containers == ["demo-valkey"]'
+lpod demo suspend tick --json && notice && check '.action == "pause" and .containers == ["demo-valkey"]'
 calls_like "^systemctl --user stop (-- )?demo-valkey.service$" 1
 calls_like "^systemctl --user --no-block start (-- )?demo-suspend.path$" 1
+calls "systemctl --user daemon-reload" 0
 holds "the state isn't only the owner's" test "$(stat -c %a "$SUSPEND_STATE")" == 600
 lpod demo suspend status --json
 check '.suspend | .paused == ["demo-valkey"] and .paused_at != null and .last.action == "pause"'
-lpod demo suspend tick --json && check '.action == "keep" and .reason == "still quiet"'
+lpod demo suspend tick --json && prints_nothing
 calls_like "^systemctl --user stop" 1
+lpod demo suspend status --json
+check '.suspend.last | .action == "keep" and .reason == "still quiet"'
 forget_calls
-lpod demo suspend wake --json && check '.action == "wake" and .containers == ["demo-valkey"]'
+lpod demo suspend wake --json && notice && check '.action == "wake" and .containers == ["demo-valkey"]'
 calls_like "^systemctl --user --no-block stop (-- )?demo-suspend.path$" 1
 calls_like "^systemctl --user start (-- )?demo-valkey.service$" 1
 lpod demo suspend status --json
@@ -1541,15 +1573,32 @@ keeps_contract suspend-status '.suspend'
 # Once a wake works, the wake unit's failed state goes...
 sed -i '/^StartFails=/d' "${LPOD_TEST_HOST}/units/demo-valkey.service"
 forget_calls
-lpod demo suspend wake --json && check '.action == "wake"'
+lpod demo suspend wake --json && notice && check '.action == "wake"'
 calls_like "^systemctl --user reset-failed (-- )?demo-suspend-wake.service$" 1
 
 test_case "APP suspend tick keeps what runs while there were visits"
 lpod demo suspend enable --stdin --json <<< "$SUSPEND"
 mkdir -p "${WORK}/visits" && : > "$VISITS"
 forget_calls
-lpod demo suspend tick --json && check '.action == "keep"'
+lpod demo suspend tick --json && prints_nothing
 calls_like "^systemctl --user (--no-block )?(stop|start)" 0
+lpod demo suspend status --json
+check '.suspend.last.action == "keep"'
+rm -f "$VISITS"
+
+test_case "APP suspend tick writes units an older lpod wrote again, and reloads systemd once"
+lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+sed -i '/^LogLevelMax=/d; /^SyslogLevel=/d' "${SUSPEND_UNITS}/demo-suspend.service" "${SUSPEND_UNITS}/demo-suspend-wake.service"
+sed -i 's|^ExecStart=.*$|ExecStart="/old/lpod" demo suspend wake --json|' "${SUSPEND_UNITS}/demo-suspend-wake.service"
+mkdir -p "${WORK}/visits" && : > "$VISITS"
+forget_calls
+lpod demo suspend tick --json && prints_nothing
+calls "systemctl --user daemon-reload" 1
+holds "demo-suspend.service wasn't written again" grep -qx "LogLevelMax=notice" "${SUSPEND_UNITS}/demo-suspend.service"
+holds "demo-suspend-wake.service doesn't run this lpod" grep -qx "ExecStart=\"${LPOD}\" demo suspend wake --json" "${SUSPEND_UNITS}/demo-suspend-wake.service"
+forget_calls
+lpod demo suspend tick --json && prints_nothing
+calls "systemctl --user daemon-reload" 0
 rm -f "$VISITS"
 
 test_case "APP down forgets what suspend paused, so a visit doesn't start it"
@@ -1559,7 +1608,7 @@ forget_calls
 lpod demo down --json && check '.ok'
 calls_like "^systemctl --user stop (-- )?demo-app.service demo-valkey.service demo-suspend.path$" 1
 holds "the state is still there" test ! -e "$SUSPEND_STATE"
-lpod demo suspend wake --json && check '.action == "keep"'
+lpod demo suspend wake --json && prints_nothing
 calls_like "^systemctl --user start" 0
 
 test_case "APP suspend disable starts what it paused, and removes its units and state"
