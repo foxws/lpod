@@ -140,11 +140,13 @@ type Containers struct {
 // Container is a container on the host, managed by Quadlet or not. A pod's
 // infra container isn't one.
 type Container struct {
-	// ID is the short ID, its first 12 characters.
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Image string `json:"image"`
-	// State is such as "running", "exited" or "created".
+	// ID is the short ID, its first 12 characters, or null for the unit of
+	// a Quadlet that has no container ("lpod containers --units").
+	ID    *string `json:"id"`
+	Name  string  `json:"name"`
+	Image string  `json:"image"`
+	// State is such as "running", "exited" or "created", or for a unit
+	// without a container its ActiveState, such as "inactive" or "failed".
 	State string `json:"state"`
 	// Health is "healthy", "unhealthy" or "starting", or null without a
 	// health check.
@@ -593,9 +595,12 @@ type Pods struct {
 
 // Pod is a pod on the host.
 type Pod struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	// Status is such as "running", "degraded" or "exited".
+	// ID is null for the unit of a .pod Quadlet that has no pod ("lpod pods
+	// --units"), and so is CreatedAt.
+	ID   *string `json:"id"`
+	Name string  `json:"name"`
+	// Status is such as "running", "degraded" or "exited", or for a unit
+	// without a pod its ActiveState, such as "inactive" or "failed".
 	Status string `json:"status"`
 	// Application, Quadlet and Unit are null for a pod Quadlet doesn't
 	// run. A .kube Quadlet's pods are its own.

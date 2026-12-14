@@ -160,9 +160,57 @@ func TestResourceName(t *testing.T) {
 		t.Errorf("got %s, want Quadlet's own name", got)
 	}
 
-	container := load(t, "demo-app.container", map[string]string{"demo/demo-app.container": "[Container]\n"})
-	if got := container.ResourceName(); got != "" {
-		t.Errorf("got %s for a container, want none", got)
+	container := load(t, "demo-app.container", map[string]string{
+		"demo/demo-app.container":           "[Container]\nContainerName=app\n",
+		"demo/demo-app.container.d/10.conf": "[Container]\nContainerName=demo-app\n",
+	})
+	if got := container.ResourceName(); got != "demo-app" {
+		t.Errorf("got %s, want the drop-in's ContainerName=", got)
+	}
+
+	pod := load(t, "demo.pod", map[string]string{"demo/demo.pod": "[Pod]\n", "demo/demo.pod.d/10.conf": "[Pod]\nPodName=demo\n"})
+	if got := pod.ResourceName(); got != "demo" {
+		t.Errorf("got %s, want the drop-in's PodName=", got)
+	}
+
+	kube := load(t, "demo.kube", map[string]string{"demo/demo.kube": "[Kube]\nYaml=demo.yml\n"})
+	if got := kube.ResourceName(); got != "" {
+		t.Errorf("got %s for a kube, want none", got)
+	}
+}
+
+func TestNamed(t *testing.T) {
+	all := []Unit{Parse(podman.Quadlet{Name: "demo.pod"}, "[Pod]\nPodName=demo\n")}
+
+	if got := Named("demo.pod", all); got != "demo" {
+		t.Errorf("got %s, want its PodName=", got)
+	}
+
+	if got := Named("gone.pod", all); got != "systemd-gone" {
+		t.Errorf("got %s for a Quadlet that isn't installed, want Quadlet's own name", got)
+	}
+}
+
+func TestImage(t *testing.T) {
+	all := []Unit{
+		Parse(podman.Quadlet{Name: "demo.build"}, "[Build]\nImageTag=localhost/demo:latest\n"),
+		Parse(podman.Quadlet{Name: "valkey.image"}, "[Image]\nImage=docker.io/library/valkey:9\n"),
+	}
+
+	for image, want := range map[string]string{
+		"ghcr.io/example/demo:4": "ghcr.io/example/demo:4",
+		"demo.build":             "localhost/demo:latest",
+		"valkey.image":           "docker.io/library/valkey:9",
+		"gone.build":             "gone.build",
+	} {
+		unit := Parse(podman.Quadlet{Name: "demo-app.container"}, "[Container]\nImage="+image+"\n")
+		if got := unit.Image(all); got != want {
+			t.Errorf("Image=%s: got %s, want %s", image, got, want)
+		}
+	}
+
+	if got := Parse(podman.Quadlet{Name: "demo-app.container"}, "[Container]\n").Image(all); got != "" {
+		t.Errorf("got %s without Image=, want none", got)
 	}
 }
 
