@@ -205,7 +205,7 @@ function keeps_contract {
 }
 
 PODMAN_STATS="podman stats --no-stream --format {{json .}}"
-PODMAN_PS="podman ps --all --format json"
+PODMAN_PS="podman ps --all --pod --format json"
 QUADLET_LIST="podman quadlet list --format json"
 
 test_case "--version prints lpod's version"

@@ -322,11 +322,12 @@ func (c Client) Info(ctx context.Context) (Info, error) {
 	return info, c.json(ctx, &info, "info", "--format", "json")
 }
 
-// Containers runs "podman ps --all": every container, running or not.
+// Containers runs "podman ps --all --pod": every container, running or
+// not. Without --pod, Podman leaves PodName empty.
 func (c Client) Containers(ctx context.Context) ([]Container, error) {
 	var containers []Container
 
-	return containers, c.json(ctx, &containers, "ps", "--all", "--format", "json")
+	return containers, c.json(ctx, &containers, "ps", "--all", "--pod", "--format", "json")
 }
 
 // Inspect runs "podman container inspect" for the containers ids. It runs

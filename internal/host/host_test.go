@@ -17,8 +17,8 @@ import (
 
 // answers are what the fake podman, systemctl and loginctl print, by call.
 var answers = map[string]string{
-	"podman info --format json":     `{"host": {"networkBackend": "netavark"}, "store": {"graphRoot": "/home/blue/.local/share/containers/storage", "graphDriverName": "overlay"}}`,
-	"podman ps --all --format json": `[{"State": "running"}, {"State": "exited"}, {"State": "running"}]`,
+	"podman info --format json":           `{"host": {"networkBackend": "netavark"}, "store": {"graphRoot": "/home/blue/.local/share/containers/storage", "graphDriverName": "overlay"}}`,
+	"podman ps --all --pod --format json": `[{"State": "running"}, {"State": "exited"}, {"State": "running"}]`,
 	"podman quadlet list --format json": `[
 		{"Name": "demo-app.container", "UnitName": "demo-app.service", "App": "demo"},
 		{"Name": "demo-data.volume", "UnitName": "demo-data-volume.service", "App": "demo"},

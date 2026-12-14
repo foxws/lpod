@@ -22,7 +22,7 @@ func fakePodman(dryRun string, calls *[]string) podman.Client {
 		switch call {
 		case "podman auto-update --dry-run --format json":
 			return []byte(dryRun), nil
-		case "podman ps --all --format json":
+		case "podman ps --all --pod --format json":
 			return []byte(`[{"Id": "1111", "ImageID": "c3c3"}, {"Id": "2222", "ImageID": "a1a1"}]`), nil
 		}
 
