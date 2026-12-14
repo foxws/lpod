@@ -54,21 +54,21 @@ func TestInfo(t *testing.T) {
 }
 
 func TestContainers(t *testing.T) {
-	client := Client{Binary: "podman", Run: answer("podman ps --all --format json",
-		`[{"Id": "abc", "Names": ["demo-app"], "State": "running"}]`)}
+	client := Client{Binary: "podman", Run: answer("podman ps --all --pod --format json",
+		`[{"Id": "abc", "Names": ["demo-app"], "State": "running", "Pod": "def", "PodName": "demo"}]`)}
 
 	containers, err := client.Containers(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if len(containers) != 1 || containers[0].Names[0] != "demo-app" || containers[0].State != "running" {
+	if len(containers) != 1 || containers[0].Names[0] != "demo-app" || containers[0].State != "running" || containers[0].PodName != "demo" {
 		t.Errorf("got %+v", containers)
 	}
 }
 
 func TestContainersReadsNullAsNone(t *testing.T) {
-	client := Client{Binary: "podman", Run: answer("podman ps --all --format json", "null\n")}
+	client := Client{Binary: "podman", Run: answer("podman ps --all --pod --format json", "null\n")}
 
 	containers, err := client.Containers(context.Background())
 	if err != nil || len(containers) != 0 {
@@ -124,7 +124,7 @@ func TestOutputThatIsntJSONIsAnError(t *testing.T) {
 }
 
 func TestContainersReadsTheImageAndLabels(t *testing.T) {
-	client := Client{Binary: "podman", Run: answer("podman ps --all --format json",
+	client := Client{Binary: "podman", Run: answer("podman ps --all --pod --format json",
 		`[{"Id": "abc", "ImageID": "a1a1", "Labels": {"PODMAN_SYSTEMD_UNIT": "demo-app.service"}}, {"Id": "def", "Labels": null, "IsInfra": true}]`)}
 
 	containers, err := client.Containers(context.Background())
