@@ -389,6 +389,49 @@ calls "$PODMAN_PS" 1
 calls "$QUADLET_LIST" 1
 calls "$PODMAN_STATS" 0
 
+# Podman removes a Quadlet's container and pod when its unit stops, so media,
+# which is stopped, only shows with --units, named in its drop-ins...
+test_case "containers and pods --units add the Quadlets that have no container or pod"
+add_quadlet media.pod media $'[Pod]\nNetwork=demo.network:ip=10.89.0.9' media-pod.service
+add_quadlet media-app.container media $'[Container]\nImage=docker.io/jellyfin/jellyfin:10.11\nPod=media.pod'
+add_quadlet media-cache.container media $'[Container]\nImage=docker.io/library/valkey:9\nPod=media.pod'
+mkdir -p "${LPOD_TEST_HOST}/quadlets/media.pod.d" "${LPOD_TEST_HOST}/quadlets/media-app.container.d"
+printf '[Pod]\nPodName=media\n' > "${LPOD_TEST_HOST}/quadlets/media.pod.d/name.conf"
+printf '[Container]\nContainerName=media-app\n' > "${LPOD_TEST_HOST}/quadlets/media-app.container.d/name.conf"
+printf 'Id=media-cache.service\nActiveState=failed\nSubState=failed\nResult=exit-code\n' > "${LPOD_TEST_HOST}/units/media-cache.service"
+
+lpod containers --json
+check '[.containers[] | select(.id == null)] == []'
+calls_like "^systemctl " 0
+
+: > "$LPOD_TEST_LOG"
+lpod containers --json --units
+check 'first(.containers[] | select(.name == "media-app")) == {"id": null, "name": "media-app", "image": "docker.io/jellyfin/jellyfin:10.11", "state": "inactive", "health": null, "exit_code": null, "application": "media", "quadlet": "media-app.container", "unit": "media-app.service", "pod": "media", "ports": [], "cpu": null, "memory": null, "memory_limit": null, "started_at": null}'
+check 'first(.containers[] | select(.name == "systemd-media-cache")) | .state == "failed" and .pod == "media"'
+
+# glance's container exited and is still there, so Podman's row is the only
+# one...
+check '[.containers[] | select(.quadlet == "glance.container")] | length == 1 and .[0].id != null'
+check '[.containers[] | select(.id == null)] | length == 2'
+keeps_contract containers-units 'first(.containers[] | select(.id == null))'
+keeps_contract containers-units 'first(.containers[] | select(.id != null))'
+calls "systemctl --user show --property=Id,ActiveState --timestamp=unix -- media-app.service media-cache.service" 1
+calls_like "^systemctl " 1
+calls "$PODMAN_PS" 1
+calls "$QUADLET_LIST" 1
+
+: > "$LPOD_TEST_LOG"
+lpod pods --json --units
+check '.pods == [
+    {"id": null, "name": "media", "status": "inactive", "application": "media", "quadlet": "media.pod", "unit": "media-pod.service", "containers": 2, "running": 0, "ports": [], "networks": ["demo"], "created_at": null},
+    {"id": "555555555555", "name": "scratch-pod", "status": "degraded", "application": null, "quadlet": null, "unit": null, "containers": 1, "running": 0, "ports": ["127.0.0.1:9000->80/tcp"], "networks": ["podman"], "created_at": "2026-11-17T10:00:00+00:00"}
+]'
+keeps_contract pods-units 'first(.pods[] | select(.id == null))'
+keeps_contract pods-units 'first(.pods[] | select(.id != null))'
+calls "systemctl --user show --property=Id,ActiveState --timestamp=unix -- media-pod.service" 1
+calls "podman pod ps --format json" 1
+calls "$QUADLET_LIST" 1
+
 test_case "container NAME inspect shows stats, and its actions don't"
 lpod container demo-app inspect --json
 check '.container | .cpu == 2.5 and .quadlet == "demo-app.container" and .restarts == 0 and .auto_update == "registry"'

@@ -256,7 +256,7 @@ func build(units []quadlet.Unit, host Host) (Application, bool) {
 	}
 
 	if hasPrimary {
-		app.Image = image(primary, host.All)
+		app.Image = contract.String(primary.Image(host.All))
 		app.AutoUpdate = contract.String(primary.Last("AutoUpdate"))
 
 		for key, value := range primary.Labels(labelPrefix) {
@@ -348,29 +348,6 @@ func status(state systemd.Unit) string {
 	}
 }
 
-// image is what unit's Image= names. A .build is its ImageTag=, and an
-// .image its Image=, when all has it.
-func image(unit quadlet.Unit, all []quadlet.Unit) *string {
-	name := unit.Last("Image")
-	if name == "" {
-		return nil
-	}
-
-	key := map[string]string{".build": "ImageTag", ".image": "Image"}[filepath.Ext(name)]
-
-	if key != "" {
-		for _, other := range all {
-			if other.Name == name {
-				if value := other.Last(key); value != "" {
-					return &value
-				}
-			}
-		}
-	}
-
-	return &name
-}
-
 // portPattern is a PublishPort=, such as "127.0.0.1:8080:80/tcp".
 var portPattern = regexp.MustCompile(`^((.+):)?([0-9-]+):([0-9-]+)(/([a-z]+))?$`)
 
@@ -433,8 +410,8 @@ func items(units []quadlet.Unit, host Host) []contract.ApplicationItem {
 	found := []contract.ApplicationItem{}
 
 	for _, unit := range units {
-		name := cmp.Or(unit.Last("ContainerName"), "systemd-"+unit.Base())
-		item := contract.ApplicationItem{Name: name, Image: image(unit, host.All), State: status(stateOf(host.States, unit.UnitName))}
+		name := unit.ResourceName()
+		item := contract.ApplicationItem{Name: name, Image: contract.String(unit.Image(host.All)), State: status(stateOf(host.States, unit.UnitName))}
 
 		for _, container := range host.Containers {
 			if container.Name == name {

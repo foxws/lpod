@@ -14,6 +14,7 @@ package quadlet
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -168,18 +169,12 @@ func (u Unit) All(key string) []string {
 	return values
 }
 
-// ResourceName is the name of the volume or network a .volume or .network
-// creates: its VolumeName= or NetworkName=, or else "systemd-" and its
-// base name, as Quadlet names it.
+// ResourceName is the name of the container, pod, volume or network the
+// Quadlet creates: its ContainerName=, PodName=, VolumeName= or
+// NetworkName=, or else "systemd-" and its base name, as Quadlet names it.
 func (u Unit) ResourceName() string {
-	var key string
-
-	switch u.Ext() {
-	case "volume":
-		key = "VolumeName"
-	case "network":
-		key = "NetworkName"
-	default:
+	key, ok := nameKeys[u.Ext()]
+	if !ok {
 		return ""
 	}
 
@@ -188,6 +183,47 @@ func (u Unit) ResourceName() string {
 	}
 
 	return "systemd-" + u.Base()
+}
+
+// nameKeys are the directives that name what a Quadlet creates, by its
+// type.
+var nameKeys = map[string]string{
+	"container": "ContainerName",
+	"pod":       "PodName",
+	"volume":    "VolumeName",
+	"network":   "NetworkName",
+}
+
+// Named is the name of what the Quadlet file named file creates, such as
+// "demo" for "demo.network", from its Unit in all. A Quadlet that isn't in
+// all gets the name Quadlet gives it without a directive.
+func Named(file string, all []Unit) string {
+	for _, unit := range all {
+		if unit.Name == file {
+			return unit.ResourceName()
+		}
+	}
+
+	return "systemd-" + strings.TrimSuffix(file, path.Ext(file))
+}
+
+// Image is what the Quadlet's Image= names, or "". A .build is its
+// ImageTag=, and an .image its Image=, when all has it.
+func (u Unit) Image(all []Unit) string {
+	name := u.Last("Image")
+	key := map[string]string{".build": "ImageTag", ".image": "Image"}[path.Ext(name)]
+
+	if key != "" {
+		for _, other := range all {
+			if other.Name == name {
+				if value := other.Last(key); value != "" {
+					return value
+				}
+			}
+		}
+	}
+
+	return name
 }
 
 // Parse is the Unit of quadlet with content as its file, for tests that

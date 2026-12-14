@@ -15,6 +15,8 @@ import (
 	"github.com/foxws/lpod/internal/cgroup"
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/podman"
+	"github.com/foxws/lpod/internal/quadlet"
+	"github.com/foxws/lpod/internal/systemd"
 )
 
 // timeout is how long List waits for Podman, so a hanging Podman doesn't
@@ -31,12 +33,27 @@ type Host struct {
 	// Root is the file system the memory limits are read from (/proc and
 	// /sys/fs/cgroup), or nil to leave them null.
 	Root fs.FS
+	// Units are every installed Quadlet, read with their drop-ins, to add
+	// a row for each .container whose unit has no container, or nil to
+	// list only the containers ("--units"). States are the ActiveState of
+	// those units.
+	Units  []quadlet.Unit
+	States []systemd.Unit
+}
+
+// Units are what List reads the Quadlets' units with, for "--units".
+type Units struct {
+	Systemd systemd.Client
+	// Dirs are where Quadlet reads drop-ins from (quadlet.SearchDirs).
+	Dirs []string
 }
 
 // List reads the containers, the Quadlets and the containers' stats with a
 // podman command each, and their memory limits from the files in root, and
-// lists the containers.
-func List(ctx context.Context, client podman.Client, root fs.FS) (contract.Containers, error) {
+// lists the containers. With units, it adds the .container Quadlets that
+// have no container, with the state of their units from one systemctl
+// call.
+func List(ctx context.Context, client podman.Client, root fs.FS, units *Units) (contract.Containers, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -56,6 +73,12 @@ func List(ctx context.Context, client podman.Client, root fs.FS) (contract.Conta
 
 	if err := cmp.Or(psErr, quadletsErr); err != nil {
 		return contract.Containers{}, err
+	}
+
+	// Without the states, the units still show, as "unknown"...
+	if units != nil {
+		host.Units = quadlet.Load(host.Quadlets, units.Dirs)
+		host.States, _ = units.Systemd.Show(ctx, UnitNames(Unstarted(host.Units, host.Containers)), "ActiveState")
 	}
 
 	return contract.Containers{Contract: contract.Current, Containers: Build(host)}, nil
@@ -86,6 +109,10 @@ func Build(host Host) []contract.Container {
 		listed = append(listed, described)
 	}
 
+	for _, unit := range Unstarted(host.Units, host.Containers) {
+		listed = append(listed, unstarted(unit, host.Units, host.States))
+	}
+
 	slices.SortStableFunc(listed, func(a, b contract.Container) int {
 		return cmp.Or(
 			compareNull(a.Application, b.Application),
@@ -100,7 +127,7 @@ func Build(host Host) []contract.Container {
 // describe is container as the contract lists it.
 func describe(container podman.Container, units map[string]podman.Quadlet, stats []podman.Stat) contract.Container {
 	described := contract.Container{
-		ID:     ShortID(container.ID),
+		ID:     contract.String(ShortID(container.ID)),
 		Name:   first(container.Names),
 		Image:  container.Image,
 		State:  container.State,
@@ -127,6 +154,69 @@ func describe(container podman.Container, units map[string]podman.Quadlet, stats
 				described.CPU, described.Memory = &stat.CPU, &stat.MemUsage
 			}
 		}
+	}
+
+	return described
+}
+
+// Unstarted are the .container Quadlets of units that have no container
+// in all, by the unit Quadlet labels it with or by the name it would
+// have, as when Podman removed it when its unit stopped.
+func Unstarted(units []quadlet.Unit, all []podman.Container) []quadlet.Unit {
+	taken := map[string]bool{}
+
+	for _, container := range all {
+		taken["unit:"+container.Unit()] = true
+
+		for _, name := range container.Names {
+			taken["name:"+name] = true
+		}
+	}
+
+	var found []quadlet.Unit
+
+	for _, unit := range units {
+		if unit.Ext() == "container" && !taken["unit:"+unit.UnitName] && !taken["name:"+unit.ResourceName()] {
+			found = append(found, unit)
+		}
+	}
+
+	return found
+}
+
+// UnitNames are the services of units.
+func UnitNames(units []quadlet.Unit) []string {
+	names := make([]string, 0, len(units))
+	for _, unit := range units {
+		names = append(names, unit.UnitName)
+	}
+
+	return names
+}
+
+// State is the ActiveState of the unit id in states, such as "inactive" or
+// "failed", or "unknown" when systemctl didn't say.
+func State(states []systemd.Unit, id string) string {
+	return cmp.Or(systemd.ByID(states, id)["ActiveState"], "unknown")
+}
+
+// unstarted is the .container Quadlet unit, which has no container, as the
+// contract lists it: what it would run, and the state of its unit. all are
+// every Quadlet, for its pod and its image.
+func unstarted(unit quadlet.Unit, all []quadlet.Unit, states []systemd.Unit) contract.Container {
+	described := contract.Container{
+		Name:        unit.ResourceName(),
+		Image:       unit.Image(all),
+		State:       State(states, unit.UnitName),
+		Application: contract.String(unit.Application()),
+		Quadlet:     contract.String(unit.Name),
+		Unit:        contract.String(unit.UnitName),
+		Ports:       []string{},
+	}
+
+	// Pod= names a .pod Quadlet, whose pod the container joins...
+	if pod := unit.Last("Pod"); pod != "" {
+		described.Pod = contract.String(quadlet.Named(pod, all))
 	}
 
 	return described

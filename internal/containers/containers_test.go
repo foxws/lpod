@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +14,8 @@ import (
 	"time"
 
 	"github.com/foxws/lpod/internal/podman"
+	"github.com/foxws/lpod/internal/quadlet"
+	"github.com/foxws/lpod/internal/systemd"
 )
 
 // limits is a host with 16 GiB of memory, where demo-app's process (42)
@@ -148,7 +152,7 @@ func TestListShowsContainersWithoutStats(t *testing.T) {
 		return []byte(`[]`), nil
 	}}
 
-	payload, err := List(context.Background(), client, fstest.MapFS{})
+	payload, err := List(context.Background(), client, fstest.MapFS{}, nil)
 	if err != nil || payload.Contract != 1 || len(calls) != 3 {
 		t.Errorf("got %+v and %v after %q", payload, err, calls)
 	}
@@ -177,7 +181,7 @@ func TestListRunsPodmansCommandsAtTheSameTime(t *testing.T) {
 		}
 	}}
 
-	if _, err := List(context.Background(), client, nil); err != nil {
+	if _, err := List(context.Background(), client, nil, nil); err != nil {
 		t.Error(err)
 	}
 }
@@ -186,7 +190,166 @@ func TestListStopsWhenPsFails(t *testing.T) {
 	failure := errors.New("podman ps: Error: database is locked")
 	client := podman.Client{Binary: "podman", Run: func(context.Context, string, ...string) ([]byte, error) { return nil, failure }}
 
-	if _, err := List(context.Background(), client, fstest.MapFS{}); !errors.Is(err, failure) {
+	if _, err := List(context.Background(), client, fstest.MapFS{}, nil); !errors.Is(err, failure) {
 		t.Errorf("got %v, want %v", err, failure)
+	}
+}
+
+// stopped writes demo's Quadlets to a temporary directory, as "podman
+// quadlet install" puts them, and returns them as "podman quadlet list"
+// lists them, with the directory. demo-app runs, demo-db and its pod
+// demo stopped, glance failed, and whoami's unit systemd doesn't know.
+// The names of demo-db and its pod are set in drop-ins.
+func stopped(t *testing.T) ([]podman.Quadlet, string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	files := map[string]string{
+		"demo/demo-app.container":                 "[Container]\nImage=ghcr.io/example/demo:4\nContainerName=demo-app\nPublishPort=8000:8080\n",
+		"demo/demo-db.container":                  "[Container]\nImage=demo-db.build\nPod=demo.pod\n",
+		"demo/demo-db.container.d/lpod-name.conf": "[Container]\nContainerName=demo-db\n",
+		"demo/demo-db.build":                      "[Build]\nImageTag=localhost/demo-db:latest\n",
+		"demo/demo.pod":                           "[Pod]\nNetwork=demo.network\n",
+		"demo/demo.pod.d/name.conf":               "[Pod]\nPodName=demo\n",
+		"demo/demo.network":                       "[Network]\nNetworkName=demo\n",
+		"glance/glance.container":                 "[Container]\nImage=docker.io/glanceapp/glance:latest\n",
+		"whoami.container":                        "[Container]\nImage=docker.io/traefik/whoami:latest\n",
+	}
+
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return []podman.Quadlet{
+		{Name: "demo-app.container", UnitName: "demo-app.service", Path: filepath.Join(dir, "demo/demo-app.container"), App: "demo"},
+		{Name: "demo-db.container", UnitName: "demo-db.service", Path: filepath.Join(dir, "demo/demo-db.container"), App: "demo"},
+		{Name: "demo-db.build", UnitName: "demo-db-build.service", Path: filepath.Join(dir, "demo/demo-db.build"), App: "demo"},
+		{Name: "demo.pod", UnitName: "demo-pod.service", Path: filepath.Join(dir, "demo/demo.pod"), App: "demo"},
+		{Name: "demo.network", UnitName: "demo-network.service", Path: filepath.Join(dir, "demo/demo.network"), App: "demo"},
+		{Name: "glance.container", UnitName: "glance.service", Path: filepath.Join(dir, "glance/glance.container")},
+		{Name: "whoami.container", UnitName: "whoami.service", Path: filepath.Join(dir, "whoami.container")},
+	}, dir
+}
+
+func TestBuildAddsTheContainersOfStoppedUnits(t *testing.T) {
+	quadlets, dir := stopped(t)
+	h := Host{
+		Containers: []podman.Container{
+			{ID: "1111111111111111", Names: []string{"demo-app"}, Image: "ghcr.io/example/demo:4", State: "running",
+				Labels: map[string]string{"PODMAN_SYSTEMD_UNIT": "demo-app.service"}},
+		},
+		Quadlets: quadlets,
+		Units:    quadlet.Load(quadlets, []string{dir}),
+		States: []systemd.Unit{
+			{"Id": "demo-db.service", "ActiveState": "inactive"},
+			{"Id": "glance.service", "ActiveState": "failed"},
+		},
+	}
+
+	want := `[` +
+		`{"id":"111111111111","name":"demo-app","image":"ghcr.io/example/demo:4","state":"running","health":null,"exit_code":null,"application":"demo","quadlet":"demo-app.container","unit":"demo-app.service","pod":null,"ports":[],"cpu":null,"memory":null,"memory_limit":null,"started_at":null},` +
+		`{"id":null,"name":"demo-db","image":"localhost/demo-db:latest","state":"inactive","health":null,"exit_code":null,"application":"demo","quadlet":"demo-db.container","unit":"demo-db.service","pod":"demo","ports":[],"cpu":null,"memory":null,"memory_limit":null,"started_at":null},` +
+		`{"id":null,"name":"systemd-glance","image":"docker.io/glanceapp/glance:latest","state":"failed","health":null,"exit_code":null,"application":"glance","quadlet":"glance.container","unit":"glance.service","pod":null,"ports":[],"cpu":null,"memory":null,"memory_limit":null,"started_at":null},` +
+		`{"id":null,"name":"systemd-whoami","image":"docker.io/traefik/whoami:latest","state":"unknown","health":null,"exit_code":null,"application":"whoami","quadlet":"whoami.container","unit":"whoami.service","pod":null,"ports":[],"cpu":null,"memory":null,"memory_limit":null,"started_at":null}` +
+		`]`
+
+	if got := encode(t, Build(h)); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestAUnitWhoseContainerIsThereGetsNoOtherRow(t *testing.T) {
+	quadlets, dir := stopped(t)
+
+	// glance's container stops, and is still there, and whoami's has the
+	// name whoami's unit would give it without its label...
+	h := Host{
+		Containers: []podman.Container{
+			{ID: "2222222222222222", Names: []string{"systemd-glance"}, State: "stopping", Labels: map[string]string{"PODMAN_SYSTEMD_UNIT": "glance.service"}},
+			{ID: "3333333333333333", Names: []string{"systemd-whoami"}, State: "running"},
+		},
+		Quadlets: quadlets,
+		Units:    quadlet.Load(quadlets, []string{dir}),
+	}
+
+	var names []string
+	for _, container := range Build(h) {
+		names = append(names, container.Name)
+	}
+
+	if strings.Join(names, " ") != "demo-app demo-db systemd-glance systemd-whoami" {
+		t.Errorf("got %q, want one row for each container", names)
+	}
+
+	if got := Build(h)[2]; got.ID == nil || got.State != "stopping" {
+		t.Errorf("got %+v, want Podman's row of glance", got)
+	}
+}
+
+func TestListShowsTheStoppedUnitsWithOneSystemctlCall(t *testing.T) {
+	quadlets, dir := stopped(t)
+	listed, err := json.Marshal(quadlets)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := podman.Client{Binary: "podman", Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		switch args[0] {
+		case "quadlet":
+			return listed, nil
+		case "ps":
+			return []byte(`[{"Id": "1111111111111111", "Names": ["demo-app"], "State": "running", "Labels": {"PODMAN_SYSTEMD_UNIT": "demo-app.service"}}]`), nil
+		}
+
+		return []byte(`[]`), nil
+	}}
+
+	var calls []string
+	units := &Units{Dirs: []string{dir}, Systemd: systemd.New(true, func(_ context.Context, name string, args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(append([]string{name}, args...), " "))
+
+		return []byte("Id=demo-db.service\nActiveState=inactive\n\nId=glance.service\nActiveState=failed\n"), nil
+	})}
+
+	payload, err := List(context.Background(), client, nil, units)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"systemctl show --property=Id,ActiveState --timestamp=unix -- demo-db.service glance.service whoami.service"}
+	if strings.Join(calls, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got %q, want %q", calls, want)
+	}
+
+	if len(payload.Containers) != 4 || payload.Containers[2].State != "failed" || payload.Containers[3].State != "unknown" {
+		t.Errorf("got %+v", payload.Containers)
+	}
+}
+
+func TestListWithoutUnitsDoesntAskSystemd(t *testing.T) {
+	quadlets, _ := stopped(t)
+	listed, err := json.Marshal(quadlets)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := podman.Client{Binary: "podman", Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "quadlet" {
+			return listed, nil
+		}
+
+		return []byte(`[]`), nil
+	}}
+
+	payload, err := List(context.Background(), client, nil, nil)
+	if err != nil || len(payload.Containers) != 0 {
+		t.Errorf("got %+v and %v, want only Podman's containers", payload.Containers, err)
 	}
 }

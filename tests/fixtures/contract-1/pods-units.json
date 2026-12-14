@@ -1,0 +1,31 @@
+{
+    "contract": 1,
+    "pods": [
+        {
+            "id": null,
+            "name": "immich",
+            "status": "inactive",
+            "application": "immich",
+            "quadlet": "immich.pod",
+            "unit": "immich-pod.service",
+            "containers": 4,
+            "running": 0,
+            "ports": [],
+            "networks": ["immich"],
+            "created_at": null
+        },
+        {
+            "id": "ffeeddccbbaa",
+            "name": "paperless",
+            "status": "degraded",
+            "application": "paperless",
+            "quadlet": "paperless.kube",
+            "unit": "paperless.service",
+            "containers": 3,
+            "running": 2,
+            "ports": ["0.0.0.0:8000->8000/tcp"],
+            "networks": ["paperless"],
+            "created_at": "2026-11-12T08:00:00+00:00"
+        }
+    ]
+}

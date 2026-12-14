@@ -70,9 +70,13 @@ func newListings() []*cobra.Command {
 		return prune.Images(ctx, client)
 	}), "images"))
 
+	var containerUnits bool
+
 	containersListing := newListing("containers", "List the containers, with their applications and use", func(ctx context.Context, client podman.Client) (any, error) {
-		return containers.List(ctx, client, os.DirFS("/"))
+		return containers.List(ctx, client, os.DirFS("/"), unitSources(containerUnits))
 	})
+
+	containersListing.Flags().BoolVar(&containerUnits, "units", false, "add the .container Quadlets that have no container, such as a stopped application's, with the state of their units")
 
 	containersListing.AddCommand(protect(newListing("prune", "Remove every stopped container", func(ctx context.Context, client podman.Client) (any, error) {
 		return prune.Containers(ctx, client)
@@ -86,16 +90,34 @@ func newListings() []*cobra.Command {
 		return prune.Networks(ctx, client)
 	}), "networks"))
 
+	var podUnits bool
+
+	podsListing := newListing("pods", "List the pods, with their applications and containers", func(ctx context.Context, client podman.Client) (any, error) {
+		return pods.List(ctx, client, unitSources(podUnits))
+	})
+
+	podsListing.Flags().BoolVar(&podUnits, "units", false, "add the .pod Quadlets that have no pod, such as a stopped application's, with the state of their units")
+
 	return []*cobra.Command{
 		volumesListing,
 		imagesListing,
 		containersListing,
-		newListing("pods", "List the pods, with their applications and containers", func(ctx context.Context, client podman.Client) (any, error) {
-			return pods.List(ctx, client)
-		}),
+		podsListing,
 		networksListing,
 		newSecrets(),
 	}
+}
+
+// unitSources are what "--units" reads the Quadlets' units with, or nil
+// without it.
+func unitSources(on bool) *containers.Units {
+	if !on {
+		return nil
+	}
+
+	_, systemdClient := clients()
+
+	return &containers.Units{Systemd: systemdClient, Dirs: quadlet.SearchDirs(rootful())}
 }
 
 // newSecrets returns "lpod secrets [--json]": the secrets, without their
