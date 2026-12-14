@@ -35,7 +35,7 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, 
 	h := host()
 
 	switch call {
-	case "podman ps --all --format json":
+	case "podman ps --all --pod --format json":
 		return json.Marshal(h.Containers)
 	case "podman quadlet list --format json":
 		return json.Marshal(h.Quadlets)

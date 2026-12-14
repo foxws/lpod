@@ -192,7 +192,7 @@ func TestRedeployPullsThenRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []string{"podman ps --all --format json", "podman pull --quiet -- ghcr.io/example/shop:4", "systemctl --user restart -- shop.service"}
+	want := []string{"podman ps --all --pod --format json", "podman pull --quiet -- ghcr.io/example/shop:4", "systemctl --user restart -- shop.service"}
 	if strings.Join(f.calls, "\n") != strings.Join(want, "\n") {
 		t.Errorf("ran\n%s", strings.Join(f.calls, "\n"))
 	}

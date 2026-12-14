@@ -510,7 +510,7 @@ func TestTickAsksTheIdleCommand(t *testing.T) {
 
 	h.called(t,
 		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-vite.service demo-horizon.service",
-		"podman ps --all --format json",
+		"podman ps --all --pod --format json",
 		"podman exec -- demo-horizon sh -c php artisan podman:idle",
 	)
 
