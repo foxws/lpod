@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/foxws/lpod/internal/podman"
+	"github.com/foxws/lpod/internal/quadlet"
 	"github.com/foxws/lpod/internal/runner"
 	"github.com/foxws/lpod/internal/systemd"
 )
@@ -138,7 +139,10 @@ func rootful() bool {
 
 // clients returns the Podman and systemd clients for the host lpod runs on.
 func clients() (podman.Client, systemd.Client) {
-	return podman.New(os.Getenv, runner.Exec), systemd.New(rootful(), runner.Exec)
+	podmanClient := podman.New(os.Getenv, runner.Exec)
+	podmanClient.UnitName = quadlet.UnitNamer(quadlet.SearchDirs(rootful()))
+
+	return podmanClient, systemd.New(rootful(), runner.Exec)
 }
 
 // unknownFlag finds the flag in pflag's "unknown flag: --tty" and "unknown

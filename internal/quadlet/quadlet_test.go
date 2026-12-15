@@ -149,6 +149,40 @@ func TestAQuadletThatCantBeReadIsEmpty(t *testing.T) {
 	}
 }
 
+func TestUnitNamerReadsServiceNameFromTheDropins(t *testing.T) {
+	dir := t.TempDir()
+
+	for name, content := range map[string]string{
+		"web.container":             "[Container]\nImage=web\n",
+		"web.container.d/name.conf": "[Container]\nServiceName=site\n",
+		"demo.pod":                  "[Pod]\n",
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	name := UnitNamer(nil)
+
+	for _, test := range []struct {
+		quadlet podman.Quadlet
+		want    string
+	}{
+		{podman.Quadlet{Name: "web.container", UnitName: "web.service", Path: filepath.Join(dir, "web.container")}, "site.service"},
+		{podman.Quadlet{Name: "demo.pod", UnitName: "demo-pod.service", Path: filepath.Join(dir, "demo.pod")}, "demo-pod.service"},
+		{podman.Quadlet{Name: "broken.container", Path: filepath.Join(dir, "broken.container")}, ""},
+	} {
+		if got := name(test.quadlet); got != test.want {
+			t.Errorf("%s: got %q, want %q", test.quadlet.Name, got, test.want)
+		}
+	}
+}
+
 func TestResourceName(t *testing.T) {
 	named := load(t, "demo-data.volume", map[string]string{"demo/demo-data.volume": "[Volume]\nVolumeName=demo-data\n"})
 	if got := named.ResourceName(); got != "demo-data" {

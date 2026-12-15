@@ -1690,6 +1690,13 @@ calls_like "^journalctl --user --unit[ =]demo-app.service --unit[ =]demo-valkey.
 forget_calls
 lpod demo-valkey logs --lines 5 --since -1h --json
 calls_like "^journalctl --user --unit[ =]demo-app.service --unit[ =]demo-valkey.service --lines=5 --since[ =]-1h --output=json --no-pager$" 1
+
+test_case "APP logs reads the unit a ServiceName= in a drop-in names, which podman quadlet list leaves out"
+mkdir -p "${LPOD_TEST_HOST}/quadlets/demo-valkey.container.d"
+printf '[Container]\nServiceName=valkey\n' > "${LPOD_TEST_HOST}/quadlets/demo-valkey.container.d/name.conf"
+lpod demo logs --json
+calls_like "^journalctl --user --unit[ =]demo-app.service --unit[ =]valkey.service --lines=100 --output=json --no-pager$" 1
+rm -r "${LPOD_TEST_HOST}/quadlets/demo-valkey.container.d"
 lpod_status demo logs --lines 0 --json
 exited_with 1
 said "--lines takes a number from 1 to 99999."
@@ -2086,7 +2093,7 @@ lpod settings set --schedule daily --auto-update off --json && check '.ok'
 calls_like "try-restart" 1
 
 test_case "a ServiceName= that starts with - never reaches systemctl as an option"
-add_quadlet evil.container "" $'[Container]\nImage=docker.io/library/alpine:3\n[Service]\nServiceName=--host=evil' "--host=evil.service"
+add_quadlet evil.container "" $'[Container]\nImage=docker.io/library/alpine:3\nServiceName=--host=evil' "--host=evil.service"
 lpod apps --json
 
 # lpod names the unit Quadlet generates, leading dashes and all, and passes

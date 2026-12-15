@@ -29,6 +29,11 @@ type Client struct {
 	Combined runner.Func
 	// Stream runs "podman exec", with its input and output.
 	Stream runner.StreamFunc
+	// UnitName names the unit Quadlet generates from a Quadlet of "podman
+	// quadlet list", which reads ServiceName= from the file alone, while
+	// Quadlet also reads it from the drop-ins. It's what Podman says when
+	// it's nil.
+	UnitName func(Quadlet) string
 }
 
 // New returns a Client for the podman that getenv names in
@@ -691,11 +696,22 @@ func (c Client) ExportVolume(ctx context.Context, name string, stdout io.Writer)
 }
 
 // Quadlets runs "podman quadlet list": the Quadlets installed for this user,
-// or for the system as root.
+// or for the system as root. Each has the unit UnitName gives it, so every
+// command acts on the unit Quadlet generates.
 func (c Client) Quadlets(ctx context.Context) ([]Quadlet, error) {
 	var quadlets []Quadlet
 
-	return quadlets, c.json(ctx, &quadlets, "quadlet", "list", "--format", "json")
+	if err := c.json(ctx, &quadlets, "quadlet", "list", "--format", "json"); err != nil {
+		return nil, err
+	}
+
+	if c.UnitName != nil {
+		for i := range quadlets {
+			quadlets[i].UnitName = c.UnitName(quadlets[i])
+		}
+	}
+
+	return quadlets, nil
 }
 
 // json runs podman with args and decodes its stdout into v. Podman prints
