@@ -359,6 +359,24 @@ type OnDemandSchedule struct {
 	Environment map[string]string `json:"environment"`
 }
 
+// AppSuspendContainers is what "lpod APP suspend containers --json" prints
+// (suspend-containers.json): the containers suspend can pause, by name.
+type AppSuspendContainers struct {
+	Contract   int                `json:"contract"`
+	Containers []SuspendContainer `json:"containers"`
+}
+
+// SuspendContainer is a container suspend can pause: its name without
+// ".container", as "lpod APP suspend enable" takes it, its unit, and the
+// units of its application that need it, such as with Requires= or
+// BindsTo=. Pausing it stops those too, so suspend only pauses it along
+// with them.
+type SuspendContainer struct {
+	Name     string   `json:"name"`
+	Unit     string   `json:"unit"`
+	NeededBy []string `json:"needed_by"`
+}
+
 // AppSuspend is what "lpod APP suspend status --json" prints
 // (suspend-status.json).
 type AppSuspend struct {

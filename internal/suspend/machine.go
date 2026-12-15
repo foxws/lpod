@@ -707,6 +707,67 @@ func (m Machine) Status(app string) (contract.AppSuspend, error) {
 // needs: systemd stops it when one of them stops.
 var needs = []string{"Requires", "Requisite", "BindsTo", "PartOf", "StopPropagatedFrom"}
 
+// Containers returns the containers of the application app that suspend
+// can pause, for "lpod APP suspend containers --json": its container
+// Quadlets but the main unit's, by name, each with the units of the
+// application that need it, as systemd shows them in needs, with the
+// Quadlets' drop-ins and the dependencies Quadlet adds itself. Only what
+// needs one directly is listed: enable refuses a container whose units
+// that keep running need it, so it can pause when everything in its
+// needed_by pauses too, and so on.
+func (m Machine) Containers(ctx context.Context, app Application) (contract.AppSuspendContainers, error) {
+	payload := contract.AppSuspendContainers{Contract: contract.Current, Containers: []contract.SuspendContainer{}}
+
+	units := []string{app.Main}
+	byUnit := map[string]*contract.SuspendContainer{}
+
+	bases := make([]string, 0, len(app.Containers))
+	for base := range app.Containers {
+		bases = append(bases, base)
+	}
+
+	slices.Sort(bases)
+
+	for _, base := range bases {
+		unit := app.Containers[base]
+		if unit != app.Main {
+			units = append(units, unit)
+			payload.Containers = append(payload.Containers, contract.SuspendContainer{Name: base, Unit: unit, NeededBy: []string{}})
+		}
+	}
+
+	for i := range payload.Containers {
+		byUnit[payload.Containers[i].Unit] = &payload.Containers[i]
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	shown, err := m.Systemd.Show(ctx, units, needs...)
+	if err != nil {
+		return contract.AppSuspendContainers{}, err
+	}
+
+	for _, unit := range shown {
+		for _, property := range needs {
+			for _, dependency := range strings.Fields(unit[property]) {
+				container, ok := byUnit[dependency]
+				if !ok || dependency == unit["Id"] || slices.Contains(container.NeededBy, unit["Id"]) {
+					continue
+				}
+
+				container.NeededBy = append(container.NeededBy, unit["Id"])
+			}
+		}
+	}
+
+	for i := range payload.Containers {
+		slices.Sort(payload.Containers[i].NeededBy)
+	}
+
+	return payload, nil
+}
+
 // staying returns the units of the application app that keep running while
 // the containers paused don't: its main unit first, then its other
 // containers, by unit name. For a pod's or a kube's application, the main

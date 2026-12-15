@@ -1540,6 +1540,16 @@ lpod demo suspend status --json
 check '.suspend | .enabled and .containers == ["demo-valkey"] and .after == "15min" and .visits == $ENV.VISITS and .paused == [] and .last == null'
 keeps_contract suspend-status '.suspend'
 
+test_case "APP suspend containers lists what can pause but the main container, with the units that need each"
+lpod demo suspend containers --json
+check '.containers == [{"name": "demo-valkey", "unit": "demo-valkey.service", "needed_by": []}]'
+keeps_contract suspend-containers '.containers[0]'
+calls_like "^systemctl --user show " 1
+calls_like "^podman " 1
+printf 'Requires=demo-valkey.service demo-network.service\nBindsTo=demo-valkey.service\n' >> "${LPOD_TEST_HOST}/units/demo-app.service"
+lpod demo suspend containers --json
+check '.containers == [{"name": "demo-valkey", "unit": "demo-valkey.service", "needed_by": ["demo-app.service"]}]'
+
 test_case "APP suspend enable refuses settings it can't use, and while on-demand is on"
 while IFS= read -r SETTINGS; do
     lpod_status demo suspend enable --stdin --json <<< "$SETTINGS"
