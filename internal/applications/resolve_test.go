@@ -75,11 +75,11 @@ func TestFilesListsEachQuadletWithItsOwnDropins(t *testing.T) {
 	write("demo.volume", "[Volume]\n")
 
 	app := Resolved{Quadlets: []podman.Quadlet{
-		{Name: "demo.container", Path: filepath.Join(dir, "demo.container")},
-		{Name: "demo.volume", Path: filepath.Join(dir, "demo.volume")},
+		{Name: "demo.container", UnitName: "demo.service", Path: filepath.Join(dir, "demo.container")},
+		{Name: "demo.volume", UnitName: "demo-volume.service", Path: filepath.Join(dir, "demo.volume")},
 	}}
 
-	files, err := app.Files()
+	files, err := app.Files(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +95,63 @@ func TestFilesListsEachQuadletWithItsOwnDropins(t *testing.T) {
 
 	if files[1].Path != filepath.Join(dir, "demo.container.d", "a.conf") || files[1].Content != "[Service]\nRestart=always\n" {
 		t.Errorf("got %+v", files[1])
+	}
+}
+
+func TestFilesGivesEachQuadletTheUnitItGenerates(t *testing.T) {
+	dir := t.TempDir()
+
+	write := func(name, content string) {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// podman quadlet list reads ServiceName= from the file alone, and
+	// Quadlet from its drop-ins too...
+	write("web.container", "[Container]\nImage=web\n")
+	write("web.container.d/name.conf", "[Container]\nServiceName=site\n")
+	write("demo.pod", "[Pod]\n")
+	write("worker@.container", "[Container]\nImage=worker\n")
+	write("broken.container", "[Container]\nImage=broken\n")
+
+	app := Resolved{Quadlets: []podman.Quadlet{
+		{Name: "web.container", UnitName: "web.service", Path: filepath.Join(dir, "web.container")},
+		{Name: "demo.pod", UnitName: "demo-pod.service", Path: filepath.Join(dir, "demo.pod")},
+		{Name: "worker@.container", UnitName: "worker@.service", Path: filepath.Join(dir, "worker@.container")},
+		{Name: "broken.container", Path: filepath.Join(dir, "broken.container")},
+	}}
+
+	files, err := app.Files(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	units := map[string]any{}
+	for _, file := range files {
+		units[file.Name] = nil
+		if file.Unit != nil {
+			units[file.Name] = *file.Unit
+		}
+	}
+
+	want := map[string]any{
+		"web.container":             "site.service",
+		"web.container.d/name.conf": nil,
+		"demo.pod":                  "demo-pod.service",
+		"worker@.container":         "worker@.service",
+		"broken.container":          nil,
+	}
+
+	for name, unit := range want {
+		if got, ok := units[name]; !ok || got != unit {
+			t.Errorf("%s: got %v, want %v", name, got, unit)
+		}
 	}
 }
 

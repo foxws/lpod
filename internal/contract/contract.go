@@ -815,6 +815,10 @@ type AppFile struct {
 	Name    string `json:"name"`
 	Path    string `json:"path"`
 	Content string `json:"content"`
+	// Unit is the service a Quadlet generates, such as "demo-pod.service",
+	// with ServiceName= from its drop-ins. It's null for a drop-in, and for
+	// a Quadlet Podman can't read.
+	Unit *string `json:"unit"`
 }
 
 // MountedFile is a file in a container's bind mount: its path inside the

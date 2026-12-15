@@ -185,6 +185,24 @@ func (u Unit) ResourceName() string {
 	return "systemd-" + u.Base()
 }
 
+// Service is the unit Quadlet generates from the Quadlet, such as
+// "demo-app.service" or "demo-pod.service", as Podman's generator names
+// it: from ServiceName= when it's set, drop-ins included, which "podman
+// quadlet list" leaves out. A file Podman can't read has the UnitName
+// "podman quadlet list" gave it, which is "" then.
+func (u Unit) Service() string {
+	if u.UnitName == "" {
+		return ""
+	}
+
+	name, err := podmanquadlet.GetUnitServiceName(u.File)
+	if err != nil {
+		return u.UnitName
+	}
+
+	return name + ".service"
+}
+
 // nameKeys are the directives that name what a Quadlet creates, by its
 // type.
 var nameKeys = map[string]string{

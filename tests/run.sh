@@ -1210,7 +1210,7 @@ DROPINS="${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
 
 test_case "APP files write writes a drop-in next to the application's Quadlet, and reloads systemd"
 lpod demo files write demo-app.container.d/memory.conf --stdin --json < <(printf '[Container]\nMemory=1g')
-check ". == {\"contract\": 1, \"file\": {\"name\": \"demo-app.container.d/memory.conf\", \"path\": \"${DROPINS}/memory.conf\", \"content\": \"[Container]\\nMemory=1g\"}}"
+check ". == {\"contract\": 1, \"file\": {\"name\": \"demo-app.container.d/memory.conf\", \"path\": \"${DROPINS}/memory.conf\", \"content\": \"[Container]\\nMemory=1g\", \"unit\": null}}"
 keeps_contract app-files-write '.file'
 holds "the drop-in isn't readable by everyone" test "$(stat -c %a "${DROPINS}/memory.conf")" == 644
 calls "systemctl --user daemon-reload" 1
@@ -1771,6 +1771,15 @@ lpod demo files --json
 check '[.files[].name] == ["demo-app.container", "demo-app.container.d/memory.conf", "demo-valkey.container", "demo-data.volume", "demo.network"]'
 check '.files[1] | .path == "'"${DROPINS}/memory.conf"'" and .content == "[Container]\nMemory=1g\n"'
 keeps_contract app-files '.files[0]'
+
+# Each Quadlet has the unit it generates, and a drop-in none. Quadlet reads
+# ServiceName= from the drop-ins too, which podman quadlet list doesn't...
+check '[.files[] | [.name, .unit]] == [["demo-app.container", "demo-app.service"], ["demo-app.container.d/memory.conf", null], ["demo-valkey.container", "demo-valkey.service"], ["demo-data.volume", "demo-data-volume.service"], ["demo.network", "demo-network.service"]]'
+mkdir -p "${LPOD_TEST_HOST}/quadlets/demo-valkey.container.d"
+printf '[Container]\nServiceName=valkey\n' > "${LPOD_TEST_HOST}/quadlets/demo-valkey.container.d/name.conf"
+lpod demo files --json
+check '.files[] | select(.name == "demo-valkey.container") | .unit == "valkey.service"'
+rm -r "${LPOD_TEST_HOST}/quadlets/demo-valkey.container.d"
 
 calls_like "^(podman (ps|stats)|systemctl)" 0
 
