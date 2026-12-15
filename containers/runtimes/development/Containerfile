@@ -4,7 +4,7 @@
 # own, so tests/run.sh uses its stand-ins, and real hosts are tried over SSH.
 ARG GO_VERSION=1.27.5
 
-FROM docker.io/library/golang:${GO_VERSION}-trixie
+FROM docker.io/library/golang:${GO_VERSION}-trixie AS devcontainer
 
 ARG CLAUDE_CLI="latest"
 

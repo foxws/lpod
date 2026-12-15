@@ -2,8 +2,12 @@
     // The first start builds .devcontainer/Containerfile; Rebuild Container
     // builds it again.
     "build": {
-        "context": ".",
-        "dockerfile": "./../stubs/devcontainer/Containerfile"
+        "context": "${localWorkspaceFolder}",
+        "dockerfile": "${localWorkspaceFolder}/containers/runtimes/development/Containerfile",
+        "options": [
+            "--ignorefile=${localWorkspaceFolder}/containers/runtimes/development/dockerignore"
+        ],
+        "target": "devcontainer"
     },
     "containerUser": "docker",
     "customizations": {
@@ -30,7 +34,8 @@
     "remoteUser": "docker",
     "runArgs": [
         "--security-opt=label=disable",
-        "--userns=keep-id:uid=1000,gid=1000"
+        "--userns=keep-id:uid=1000,gid=1000",
+        "--init"
     ],
     "workspaceFolder": "/workspace/lpod",
     "workspaceMount": "source=${localWorkspaceFolder},target=/workspace/lpod,type=bind"
