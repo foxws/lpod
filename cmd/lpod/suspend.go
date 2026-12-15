@@ -60,8 +60,8 @@ func suspendApp(app applications.Resolved) suspend.Application {
 	return seen
 }
 
-// newAppSuspend returns "lpod APP suspend enable --stdin|disable|status
-// --json", with the hidden "tick" its timer runs and "wake" its path unit
+// newAppSuspend returns "lpod APP suspend enable --stdin|disable|status|
+// containers --json", with the hidden "tick" its timer runs and "wake" its path unit
 // runs. APP comes last.
 func newAppSuspend() *cobra.Command {
 	command := &cobra.Command{Use: "suspend", Short: "Pause an application's background containers while it's quiet"}
@@ -129,7 +129,26 @@ func newAppSuspend() *cobra.Command {
 		},
 	}
 
-	command.AddCommand(enable, disable, status, newSuspendTick("tick", false), newSuspendTick("wake", true))
+	containers := &cobra.Command{
+		Use:   "containers APP --json",
+		Short: "Show the containers suspend can pause, and what needs each",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			app, err := resolve(cmd, args[0])
+			if err != nil {
+				return err
+			}
+
+			payload, err := suspendMachine().Containers(cmd.Context(), suspendApp(app))
+			if err != nil {
+				return err
+			}
+
+			return contract.Write(cmd.OutOrStdout(), payload)
+		},
+	}
+
+	command.AddCommand(enable, disable, status, containers, newSuspendTick("tick", false), newSuspendTick("wake", true))
 
 	for _, sub := range command.Commands() {
 		sub.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")

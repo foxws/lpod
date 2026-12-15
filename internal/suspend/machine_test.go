@@ -689,3 +689,44 @@ func TestTickStartsWhatThePauseStoppedInAPod(t *testing.T) {
 		}
 	}
 }
+
+func TestContainersSaysWhatNeedsEachOneButTheMainUnits(t *testing.T) {
+	h := newFakeHost(t)
+
+	// demo-app needs demo-horizon twice over and a mount that isn't the
+	// application's, demo-horizon needs demo-vite, and demo-vite itself...
+	h.needs = map[string]map[string]string{
+		"demo-app.service":     {"Requires": "demo-horizon.service -.mount", "BindsTo": "demo-horizon.service"},
+		"demo-horizon.service": {"PartOf": "demo-vite.service"},
+		"demo-vite.service":    {"Requires": "demo-vite.service"},
+	}
+
+	payload, err := h.machine().Containers(context.Background(), demo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := fmt.Sprintf("%+v", payload.Containers)
+	if want := "[{Name:demo-horizon Unit:demo-horizon.service NeededBy:[demo-app.service]} {Name:demo-vite Unit:demo-vite.service NeededBy:[demo-horizon.service]}]"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+
+	h.called(t, "systemctl --user show --property=Id,Requires,Requisite,BindsTo,PartOf,StopPropagatedFrom --timestamp=unix -- demo-app.service demo-horizon.service demo-vite.service")
+}
+
+func TestContainersOfAPodHasEveryContainer(t *testing.T) {
+	h := newFakeHost(t)
+	h.needs = map[string]map[string]string{"photos-server.service": {"Requires": "photos-db.service photos-pod.service"}}
+
+	app := Application{Name: "photos", Main: "photos-pod.service", Containers: map[string]string{"photos-server": "photos-server.service", "photos-db": "photos-db.service"}}
+
+	payload, err := h.machine().Containers(context.Background(), app)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := fmt.Sprintf("%+v", payload.Containers)
+	if want := "[{Name:photos-db Unit:photos-db.service NeededBy:[photos-server.service]} {Name:photos-server Unit:photos-server.service NeededBy:[]}]"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

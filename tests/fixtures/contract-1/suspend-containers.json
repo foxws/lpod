@@ -1,0 +1,20 @@
+{
+    "contract": 1,
+    "containers": [
+        {
+            "name": "hello-database",
+            "unit": "hello-database.service",
+            "needed_by": ["hello.service"]
+        },
+        {
+            "name": "hello-horizon",
+            "unit": "hello-horizon.service",
+            "needed_by": []
+        },
+        {
+            "name": "hello-vite",
+            "unit": "hello-vite.service",
+            "needed_by": []
+        }
+    ]
+}
