@@ -45,6 +45,9 @@ func Dir(rootful bool, getenv func(string) string) string {
 type Unit struct {
 	podman.Quadlet
 	File *parser.UnitFile
+	// Err is why the file couldn't be read, when it couldn't, and File is
+	// empty.
+	Err error
 }
 
 // SearchDirs are the directories Quadlet reads units and drop-ins from,
@@ -69,7 +72,7 @@ func Load(quadlets []podman.Quadlet, dirs []string) []Unit {
 			file.Filename = quadlet.Name
 		}
 
-		units = append(units, Unit{Quadlet: quadlet, File: file})
+		units = append(units, Unit{Quadlet: quadlet, File: file, Err: err})
 	}
 
 	return units

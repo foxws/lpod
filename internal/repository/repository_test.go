@@ -100,8 +100,8 @@ func TestFetch(t *testing.T) {
 		t.Errorf("got the manifest %v in %v", payload.Manifest, payload.ManifestPath)
 	}
 
-	if out, _ := json.Marshal(payload.Files[0]); string(out) != `{"name":"demo.container","content":"[Container]\n"}` {
-		t.Errorf("got the file %s, want only its name and content", out)
+	if out, _ := json.Marshal(payload.Files[0]); string(out) != `{"name":"demo.container","content":"[Container]\n","effective":{"Container":{}}}` {
+		t.Errorf("got the file %s, want only its name, content and effective directives, without a path", out)
 	}
 
 	if !strings.HasPrefix(f.calls[0], "env GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1 git -c protocol.ext.allow=never -c protocol.file.allow=never clone --quiet --depth 1 --branch main -- https://example.test/apps.git /") {
@@ -168,6 +168,41 @@ func TestFetchDropins(t *testing.T) {
 
 	if payload.Files[3].Content != "[Container]\nMemory=1G\n" {
 		t.Errorf("got the drop-in %+v", payload.Files[3])
+	}
+
+	// Only a Quadlet has its effective directives, with its own drop-ins
+	// that were fetched...
+	effective := map[string]string{}
+	for _, file := range payload.Files {
+		got, _ := json.Marshal(file.Effective)
+		effective[file.Name] = string(got)
+	}
+
+	for name, want := range map[string]string{
+		"README.md":                    "null",
+		"stry.container":               `{"Container":{"Environment":["A=1"],"Memory":["1G"]}}`,
+		"stry.container.d/memory.conf": "null",
+		"stry.container-x.env":         "null",
+		"stry.volume":                  `{"Volume":{}}`,
+	} {
+		if effective[name] != want {
+			t.Errorf("%s: got %s, want %s", name, effective[name], want)
+		}
+	}
+}
+
+func TestFetchLeavesOutTheEffectiveDirectivesOfAQuadletThatCantBeParsed(t *testing.T) {
+	f := &fakeGit{t: t, build: func(t *testing.T, dir string) {
+		write(t, filepath.Join(dir, "broken.container"), "[Container\nImage=web\n")
+	}}
+
+	payload, err := f.client().Fetch(context.Background(), "https://example.test/apps.git", "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(payload.Files) != 1 || payload.Files[0].Effective != nil {
+		t.Errorf("got %+v", payload.Files)
 	}
 }
 

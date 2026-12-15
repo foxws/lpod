@@ -4,17 +4,19 @@
     "manifest": null,
     "manifest_path": null,
     "files": [
-        { "name": "nextcloud.pod", "content": "[Pod]\nPodName=nextcloud\nPublishPort=8443:443\n" },
+        { "name": "nextcloud.pod", "content": "[Pod]\nPodName=nextcloud\nPublishPort=8443:443\n", "effective": {"Pod": {"PodName": ["nextcloud"], "PublishPort": ["8443:443"]}} },
         {
             "name": "nextcloud-app.container",
-            "content": "[Container]\nContainerName=nextcloud-app\nImage=docker.io/library/nextcloud:31\nPod=nextcloud.pod\nSecret=nextcloud-admin-password,type=env,target=NEXTCLOUD_ADMIN_PASSWORD\nSecret=smtp-password,type=env,target=SMTP_PASSWORD\n\n[Install]\nWantedBy=default.target\n"
+            "content": "[Container]\nContainerName=nextcloud-app\nImage=docker.io/library/nextcloud:31\nPod=nextcloud.pod\nSecret=nextcloud-admin-password,type=env,target=NEXTCLOUD_ADMIN_PASSWORD\nSecret=smtp-password,type=env,target=SMTP_PASSWORD\n\n[Install]\nWantedBy=default.target\n",
+            "effective": {"Container": {"ContainerName": ["nextcloud-app"], "Image": ["docker.io/library/nextcloud:31"], "Pod": ["nextcloud.pod"], "Secret": ["nextcloud-admin-password,type=env,target=NEXTCLOUD_ADMIN_PASSWORD", "smtp-password,type=env,target=SMTP_PASSWORD"], "Memory": ["1G"]}, "Install": {"WantedBy": ["default.target"]}}
         },
-        { "name": "nextcloud-app.container.d/memory.conf", "content": "[Container]\nMemory=1G\n" },
+        { "name": "nextcloud-app.container.d/memory.conf", "content": "[Container]\nMemory=1G\n", "effective": null },
         {
             "name": "nextcloud-db.container",
-            "content": "[Container]\nContainerName=nextcloud-db\nImage=docker.io/library/postgres:17-alpine\nPod=nextcloud.pod\nSecret=nextcloud-db-password,type=env,target=POSTGRES_PASSWORD\nVolume=nextcloud-db.volume:/var/lib/postgresql/data\n"
+            "content": "[Container]\nContainerName=nextcloud-db\nImage=docker.io/library/postgres:17-alpine\nPod=nextcloud.pod\nSecret=nextcloud-db-password,type=env,target=POSTGRES_PASSWORD\nVolume=nextcloud-db.volume:/var/lib/postgresql/data\n",
+            "effective": {"Container": {"ContainerName": ["nextcloud-db"], "Image": ["docker.io/library/postgres:17-alpine"], "Pod": ["nextcloud.pod"], "Secret": ["nextcloud-db-password,type=env,target=POSTGRES_PASSWORD"], "Volume": ["nextcloud-db.volume:/var/lib/postgresql/data"]}}
         },
-        { "name": "nextcloud-db.volume", "content": "[Volume]\nVolumeName=nextcloud-db\n" },
-        { "name": "README.md", "content": "# Nextcloud\n" }
+        { "name": "nextcloud-db.volume", "content": "[Volume]\nVolumeName=nextcloud-db\n", "effective": {"Volume": {"VolumeName": ["nextcloud-db"]}} },
+        { "name": "README.md", "content": "# Nextcloud\n", "effective": null }
     ]
 }

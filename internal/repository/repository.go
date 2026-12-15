@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/foxws/lpod/internal/contract"
+	"github.com/foxws/lpod/internal/quadlet"
 )
 
 // timeout is how long a command waits for git, which clones over the
@@ -178,7 +179,33 @@ func (c Client) Fetch(ctx context.Context, url, ref, dir string) (contract.Quadl
 		}
 	}
 
+	effective(payload.Files)
+
 	return payload, nil
+}
+
+// effective gives each Quadlet among files its effective directives, with
+// the drop-ins among files merged in, which readDropins put right after
+// it, in the order of their names.
+func effective(files []contract.RepositoryFile) {
+	for i := range files {
+		if !isQuadlet(files[i].Name) {
+			continue
+		}
+
+		var dropins []string
+		for _, file := range files[i+1:] {
+			if !strings.HasPrefix(file.Name, files[i].Name+".d/") {
+				break
+			}
+
+			dropins = append(dropins, file.Content)
+		}
+
+		if merged, err := quadlet.Merge(files[i].Name, files[i].Content, dropins); err == nil {
+			files[i].Effective = quadlet.Effective(merged)
+		}
+	}
 }
 
 // quadletTypes are the extensions of the Quadlets whose drop-ins Fetch

@@ -2,6 +2,7 @@ package applications
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,6 +96,16 @@ func TestFilesListsEachQuadletWithItsOwnDropins(t *testing.T) {
 
 	if files[1].Path != filepath.Join(dir, "demo.container.d", "a.conf") || files[1].Content != "[Service]\nRestart=always\n" {
 		t.Errorf("got %+v", files[1])
+	}
+
+	// A Quadlet's effective directives have every drop-in Quadlet reads,
+	// the shared ones too, and a drop-in has none...
+	if got := fmt.Sprint(files[0].Effective); got != "map[Container:map[Image:[demo] Memory:[1g] Pull:[newer]] Service:map[Restart:[always]]]" {
+		t.Errorf("got %s", got)
+	}
+
+	if files[1].Effective != nil {
+		t.Errorf("a drop-in has %v", files[1].Effective)
 	}
 }
 

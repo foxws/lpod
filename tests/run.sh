@@ -1050,7 +1050,12 @@ check '.manifest == "name: nextcloud\n" and .manifest_path == "nextcloud"'
 check '[.files[].name] == ["nextcloud-app.container", "nextcloud-app.container.d/memory.conf", "nextcloud-db.container", "nextcloud.pod", "pods.yml"]'
 check '.files[1].content == "[Container]\nMemory=1G\n"'
 check '.files[0].content == "[Container]\nPod=nextcloud.pod\n"'
-check '.files[0] | keys == ["content", "name"]'
+check '.files[0] | keys == ["content", "effective", "name"]'
+
+# A Quadlet has its directives with its drop-ins merged in, and any other
+# file none...
+check '.files[0].effective == {"Container": {"Pod": ["nextcloud.pod"], "Memory": ["1G"]}}'
+check '.files[1].effective == null and .files[4].effective == null'
 keeps_contract quadlet-fetch '.'
 keeps_contract quadlet-fetch '.files[0]'
 calls_like "^git .*clone --quiet --depth 1 --branch v2 -- https://example.test/catalog.git " 1
@@ -1210,7 +1215,7 @@ DROPINS="${LPOD_TEST_HOST}/quadlets/demo-app.container.d"
 
 test_case "APP files write writes a drop-in next to the application's Quadlet, and reloads systemd"
 lpod demo files write demo-app.container.d/memory.conf --stdin --json < <(printf '[Container]\nMemory=1g')
-check ". == {\"contract\": 1, \"file\": {\"name\": \"demo-app.container.d/memory.conf\", \"path\": \"${DROPINS}/memory.conf\", \"content\": \"[Container]\\nMemory=1g\", \"unit\": null}}"
+check ". == {\"contract\": 1, \"file\": {\"name\": \"demo-app.container.d/memory.conf\", \"path\": \"${DROPINS}/memory.conf\", \"content\": \"[Container]\\nMemory=1g\", \"unit\": null, \"effective\": null}}"
 keeps_contract app-files-write '.file'
 holds "the drop-in isn't readable by everyone" test "$(stat -c %a "${DROPINS}/memory.conf")" == 644
 calls "systemctl --user daemon-reload" 1
@@ -1791,11 +1796,14 @@ keeps_contract app-files '.files[0]'
 
 # Each Quadlet has the unit it generates, and a drop-in none. Quadlet reads
 # ServiceName= from the drop-ins too, which podman quadlet list doesn't...
+check '.files[0].effective.Container | .Image == ["ghcr.io/example/demo:4"] and .Pull == ["newer"]'
+check '.files[1].effective == null'
 check '[.files[] | [.name, .unit]] == [["demo-app.container", "demo-app.service"], ["demo-app.container.d/memory.conf", null], ["demo-valkey.container", "demo-valkey.service"], ["demo-data.volume", "demo-data-volume.service"], ["demo.network", "demo-network.service"]]'
 mkdir -p "${LPOD_TEST_HOST}/quadlets/demo-valkey.container.d"
 printf '[Container]\nServiceName=valkey\n' > "${LPOD_TEST_HOST}/quadlets/demo-valkey.container.d/name.conf"
 lpod demo files --json
 check '.files[] | select(.name == "demo-valkey.container") | .unit == "valkey.service"'
+check '.files[] | select(.name == "demo-valkey.container") | .effective.Container | .ServiceName == ["valkey"] and .ContainerName == ["demo-valkey"]'
 rm -r "${LPOD_TEST_HOST}/quadlets/demo-valkey.container.d"
 
 calls_like "^(podman (ps|stats)|systemctl)" 0
