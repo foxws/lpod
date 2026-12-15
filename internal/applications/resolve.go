@@ -12,6 +12,7 @@ import (
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/journal"
 	"github.com/foxws/lpod/internal/podman"
+	"github.com/foxws/lpod/internal/quadlet"
 )
 
 // Resolved is an application found from its Quadlets alone, for the
@@ -104,19 +105,28 @@ func resolve(quadlets []podman.Quadlet, name string) (Resolved, error) {
 // the "NAME.d" directory next to it, which "lpod APP files write" writes,
 // for "lpod APP files --json". The drop-ins Quadlet reads from elsewhere,
 // such as a "container.d" every container shares, aren't the
-// application's own, so they're left out.
-func (r Resolved) Files() ([]contract.AppFile, error) {
+// application's own, so they're left out. Each Quadlet has the unit it
+// generates, which those drop-ins can change, so it's read with every
+// drop-in from dirs (see quadlet.SearchDirs).
+func (r Resolved) Files(dirs []string) ([]contract.AppFile, error) {
 	files := []contract.AppFile{}
 
-	for _, quadlet := range r.Quadlets {
-		content, err := os.ReadFile(quadlet.Path)
+	for _, unit := range quadlet.Load(r.Quadlets, dirs) {
+		installed := unit.Quadlet
+
+		content, err := os.ReadFile(installed.Path)
 		if err != nil {
 			return nil, err
 		}
 
-		files = append(files, contract.AppFile{Name: quadlet.Name, Path: quadlet.Path, Content: string(content)})
+		var service *string
+		if name := unit.Service(); name != "" {
+			service = &name
+		}
 
-		dir := filepath.Join(filepath.Dir(quadlet.Path), quadlet.Name+".d")
+		files = append(files, contract.AppFile{Name: installed.Name, Path: installed.Path, Content: string(content), Unit: service})
+
+		dir := filepath.Join(filepath.Dir(installed.Path), installed.Name+".d")
 
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -137,7 +147,7 @@ func (r Resolved) Files() ([]contract.AppFile, error) {
 				return nil, err
 			}
 
-			files = append(files, contract.AppFile{Name: quadlet.Name + ".d/" + entry.Name(), Path: path, Content: string(content)})
+			files = append(files, contract.AppFile{Name: installed.Name + ".d/" + entry.Name(), Path: path, Content: string(content)})
 		}
 	}
 

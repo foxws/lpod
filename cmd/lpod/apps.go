@@ -224,7 +224,7 @@ func newAppFiles() *cobra.Command {
 				return err
 			}
 
-			files, err := app.Files()
+			files, err := app.Files(quadlet.SearchDirs(rootful()))
 			if err != nil {
 				return err
 			}
