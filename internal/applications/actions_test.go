@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/foxws/lpod/internal/journal"
 	"github.com/foxws/lpod/internal/ondemand"
 	"github.com/foxws/lpod/internal/podman"
 	"github.com/foxws/lpod/internal/systemd"
@@ -115,6 +116,45 @@ func TestReloadReloadsTheMainUnit(t *testing.T) {
 	want := []string{"systemctl --user reload -- shop.service", "systemctl --user --no-block reload -- shop.service"}
 	if strings.Join(f.calls, "\n") != strings.Join(want, "\n") {
 		t.Errorf("ran %q", f.calls)
+	}
+}
+
+func TestAReloadThatFailedSaysWhatTheUnitLogged(t *testing.T) {
+	failed := errors.New("systemctl reload: Job for shop.service failed because the control process exited with error code.")
+
+	var calls []string
+
+	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(append([]string{name}, args...), " "))
+
+		if name == "journalctl" {
+			return []byte(`{"__REALTIME_TIMESTAMP": "1795000000000000", "_SYSTEMD_USER_UNIT": "shop.service", "PRIORITY": "3", "MESSAGE": "Error: adapting config using caddyfile: unrecognized directive: reverse_proxi\n"}` + "\n" +
+				`{"__REALTIME_TIMESTAMP": "1795000000000001", "_SYSTEMD_USER_UNIT": "shop.service", "PRIORITY": "3", "MESSAGE": "  "}` + "\n"), nil
+		}
+
+		return nil, failed
+	}
+
+	a := Actor{
+		Systemd: systemd.Client{Systemctl: []string{"systemctl", "--user"}, Run: run},
+		Journal: journal.Reader{User: true, Run: run},
+		Now:     func() time.Time { return time.Unix(1795000000, 0) },
+	}
+
+	err := a.Reload(context.Background(), shop, true)
+	if !errors.Is(err, failed) || err.Error() != failed.Error()+"\nshop.service logged:\nError: adapting config using caddyfile: unrecognized directive: reverse_proxi" {
+		t.Errorf("got %v", err)
+	}
+
+	if want := "journalctl --user --unit=shop.service --since=@1795000000 --lines=10 --output=json --no-pager"; calls[1] != want {
+		t.Errorf("ran %q, want %q", calls[1], want)
+	}
+
+	// Without waiting, systemd can't say how the reload went...
+	calls = nil
+
+	if err := a.Reload(context.Background(), shop, false); !errors.Is(err, failed) || err.Error() != failed.Error() || len(calls) != 1 {
+		t.Errorf("got %v after %q", err, calls)
 	}
 }
 

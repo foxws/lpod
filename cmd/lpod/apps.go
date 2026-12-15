@@ -621,6 +621,7 @@ func actor() applications.Actor {
 		UnitDir:    systemd.UnitDir(rootful(), os.Getenv),
 		SuspendDir: suspend.StateDir(rootful(), os.Getenv("HOME")),
 		Executable: executable,
+		Journal:    journal.Reader{User: !rootful(), Run: runner.Exec},
 	}
 }
 

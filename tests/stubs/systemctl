@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A stand-in for systemctl: "show" prints the units in LPOD_TEST_HOST/units,
 # which start, restart, stop and kill change and is-active reads, a
-# "StartFails=dependency" line in one fails its start, --version
+# "StartFails=dependency" line in one fails its start, a
+# "ReloadFails=exit-code" line its reload, --version
 # prints systemd 258, "list-units --failed" prints
 # LPOD_TEST_HOST/failed-units, and every other call succeeds. Every call is
 # logged to LPOD_TEST_LOG...
@@ -47,6 +48,18 @@ if [[ "${ARGS[0]:-}" =~ ^(start|restart)$ ]]; then
     for UNIT in "${ARGS[@]:1}"; do
         if grep -qx 'StartFails=dependency' "$HOST/units/$UNIT" 2> /dev/null; then
             echo "A dependency job for ${UNIT} failed. See 'journalctl -xe' for details." >&2
+
+            exit 1
+        fi
+    done
+fi
+
+# A reload fails as systemd's does when a unit has a "ReloadFails=exit-code"
+# line, which stands for an ExecReload= that failed...
+if [ "${ARGS[0]:-}" == "reload" ]; then
+    for UNIT in "${ARGS[@]:1}"; do
+        if grep -qx 'ReloadFails=exit-code' "$HOST/units/$UNIT" 2> /dev/null; then
+            echo "Job for ${UNIT} failed because the control process exited with error code." >&2
 
             exit 1
         fi
