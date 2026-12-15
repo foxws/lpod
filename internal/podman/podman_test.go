@@ -106,6 +106,23 @@ func TestQuadlets(t *testing.T) {
 	}
 }
 
+func TestQuadletsTakeTheirUnitFromUnitName(t *testing.T) {
+	client := Client{Binary: "podman", Run: answer("podman quadlet list --format json", `[
+		{"Name": "demo-app.container", "UnitName": "demo-app.service", "App": "demo"}
+	]`)}
+
+	client.UnitName = func(q Quadlet) string { return "site.service" }
+
+	quadlets, err := client.Quadlets(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(quadlets) != 1 || quadlets[0].UnitName != "site.service" {
+		t.Errorf("got %+v, want site.service", quadlets)
+	}
+}
+
 func TestAFailedCommandIsAnError(t *testing.T) {
 	failure := errors.New("podman quadlet: Error: no such command")
 	client := Client{Binary: "podman", Run: func(context.Context, string, ...string) ([]byte, error) { return nil, failure }}

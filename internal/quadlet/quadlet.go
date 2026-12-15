@@ -203,6 +203,14 @@ func (u Unit) Service() string {
 	return name + ".service"
 }
 
+// UnitNamer is podman.Client's UnitName: the unit Quadlet generates from a
+// Quadlet, read with its drop-ins from dirs (see SearchDirs).
+func UnitNamer(dirs []string) func(podman.Quadlet) string {
+	return func(quadlet podman.Quadlet) string {
+		return Load([]podman.Quadlet{quadlet}, dirs)[0].Service()
+	}
+}
+
 // nameKeys are the directives that name what a Quadlet creates, by its
 // type.
 var nameKeys = map[string]string{
