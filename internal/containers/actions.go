@@ -47,13 +47,17 @@ type ExecOptions struct {
 	Stdin   bool
 	User    string
 	Workdir string
+	// Quadlet names the container by its Quadlet file instead, such as
+	// "hello-worker.container" (see findByQuadlet).
+	Quadlet bool
 }
 
 // errExecUsage is the message for an exec without a command.
-var errExecUsage = errors.New("Usage: lpod container NAME exec [--stdin] [--user USER] [--workdir DIR] --json -- COMMAND [ARG...]") //nolint:staticcheck // printed as it is
+var errExecUsage = errors.New("Usage: lpod container NAME exec [--quadlet] [--stdin] [--user USER] [--workdir DIR] --json -- COMMAND [ARG...]") //nolint:staticcheck // printed as it is
 
 // Exec runs command in the running container name, for "lpod container
-// NAME exec --json -- COMMAND". It succeeds when the command ran, whatever
+// NAME exec --json -- COMMAND", or with options.Quadlet, in the container
+// of the Quadlet file name. It succeeds when the command ran, whatever
 // its exit code, with the end of its output, and fails with what Podman said
 // when Podman itself failed, such as for an unknown user.
 func Exec(ctx context.Context, client podman.Client, name string, command []string, options ExecOptions, stdin io.Reader) (contract.ContainerExec, error) {
@@ -64,7 +68,12 @@ func Exec(ctx context.Context, client podman.Client, name string, command []stri
 	findCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	container, err := find(findCtx, client, name)
+	finder := find
+	if options.Quadlet {
+		finder = findByQuadlet
+	}
+
+	container, err := finder(findCtx, client, name)
 	if err != nil {
 		return contract.ContainerExec{}, err
 	}

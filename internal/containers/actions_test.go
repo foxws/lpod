@@ -59,6 +59,26 @@ func streaming(call *string, stdin *string, out, err string, code int) podman.Cl
 	return client
 }
 
+func TestExecRunsInTheContainerOfAQuadlet(t *testing.T) {
+	var call, stdin string
+
+	client := streaming(&call, &stdin, "", "", 0)
+
+	// demo-app.container runs the container demo-app...
+	if _, err := Exec(context.Background(), client, "demo-app.container", []string{"true"}, ExecOptions{Quadlet: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.HasSuffix(call, " -- demo-app true") {
+		t.Errorf("ran %s", call)
+	}
+
+	// glance.container's container doesn't run...
+	if _, err := Exec(context.Background(), client, "glance.container", []string{"true"}, ExecOptions{Quadlet: true}, nil); err == nil || err.Error() != "glance.container isn't running, so nothing can run in it." {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestExec(t *testing.T) {
 	var call, stdin string
 	client := streaming(&call, &stdin, "out\n", "err\n", 3)

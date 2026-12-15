@@ -807,6 +807,21 @@ exited_with 1
 said "Unknown option: --tty"
 calls_like "^podman exec" 0
 
+test_case "container NAME exec --quadlet runs in the container of a Quadlet, found by its unit"
+lpod container demo-valkey.container exec --quadlet --json -- true && check '.exit_code == 0'
+calls "podman exec -- demo-valkey true" 1
+calls_like "^podman (ps|quadlet list)" 2
+lpod_status container glance.container exec --quadlet --json -- true
+exited_with 1
+said "glance.container isn't running, so nothing can run in it."
+lpod_status container ghost.container exec --quadlet --json -- true
+exited_with 1
+said "No Quadlet named ghost.container is installed."
+lpod_status container demo-valkey exec --quadlet --json -- true
+exited_with 1
+said "Invalid Quadlet: demo-valkey. Name a container Quadlet, such as NAME.container."
+calls_like "^podman exec" 1
+
 test_case "APP up and restart act on the main unit, and down stops every service"
 lpod demo up --json && check '.ok'
 calls_like "^systemctl --user start (-- )?demo-app.service$" 1
