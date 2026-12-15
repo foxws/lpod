@@ -478,6 +478,10 @@ type QuadletFetch struct {
 type RepositoryFile struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
+	// Effective is a Quadlet's directives by section and key, with the
+	// drop-ins among the files merged in (see quadlet.Effective). It's
+	// null for any other file, and for a Quadlet that can't be parsed.
+	Effective map[string]map[string][]string `json:"effective"`
 }
 
 // QuadletCatalog is what "lpod quadlet catalog URL --ref REF --json"
@@ -837,6 +841,10 @@ type AppFile struct {
 	// with ServiceName= from its drop-ins. It's null for a drop-in, and for
 	// a Quadlet Podman can't read.
 	Unit *string `json:"unit"`
+	// Effective is a Quadlet's directives by section and key, with its
+	// drop-ins merged in (see quadlet.Effective). It's null for a drop-in,
+	// and for a Quadlet lpod can't read.
+	Effective map[string]map[string][]string `json:"effective"`
 }
 
 // MountedFile is a file in a container's bind mount: its path inside the

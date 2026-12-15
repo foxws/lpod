@@ -106,8 +106,8 @@ func resolve(quadlets []podman.Quadlet, name string) (Resolved, error) {
 // for "lpod APP files --json". The drop-ins Quadlet reads from elsewhere,
 // such as a "container.d" every container shares, aren't the
 // application's own, so they're left out. Each Quadlet has the unit it
-// generates, which those drop-ins can change, so it's read with every
-// drop-in from dirs (see quadlet.SearchDirs).
+// generates and its effective directives, which those drop-ins can change
+// too, so it's read with every drop-in from dirs (see quadlet.SearchDirs).
 func (r Resolved) Files(dirs []string) ([]contract.AppFile, error) {
 	files := []contract.AppFile{}
 
@@ -124,7 +124,12 @@ func (r Resolved) Files(dirs []string) ([]contract.AppFile, error) {
 			service = &name
 		}
 
-		files = append(files, contract.AppFile{Name: installed.Name, Path: installed.Path, Content: string(content), Unit: service})
+		var effective map[string]map[string][]string
+		if unit.Err == nil {
+			effective = quadlet.Effective(unit.File)
+		}
+
+		files = append(files, contract.AppFile{Name: installed.Name, Path: installed.Path, Content: string(content), Unit: service, Effective: effective})
 
 		dir := filepath.Join(filepath.Dir(installed.Path), installed.Name+".d")
 
