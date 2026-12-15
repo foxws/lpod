@@ -75,6 +75,45 @@ func TestFind(t *testing.T) {
 	}
 }
 
+func TestFindByQuadlet(t *testing.T) {
+	f := &fakeHost{}
+
+	// glance's container is named systemd-glance, and found by its unit...
+	for file, want := range map[string]string{"demo-app.container": "demo-app", "glance.container": "systemd-glance"} {
+		found, err := findByQuadlet(context.Background(), f.sources().Podman, file)
+		if err != nil || found.Summary.Name != want || found.Quadlet == nil || found.Quadlet.Name != file {
+			t.Errorf("findByQuadlet(%q) = %q, %v, want %s", file, found.Summary.Name, err, want)
+		}
+	}
+
+	for file, want := range map[string]string{
+		"demo-app":          "Invalid Quadlet: demo-app. Name a container Quadlet, such as NAME.container.",
+		"demo.volume":       "Invalid Quadlet: demo.volume. Name a container Quadlet, such as NAME.container.",
+		"-x.container":      "Invalid Quadlet: -x.container. Name a container Quadlet, such as NAME.container.",
+		"scratch.container": "No Quadlet named scratch.container is installed.",
+	} {
+		if _, err := findByQuadlet(context.Background(), f.sources().Podman, file); err == nil || err.Error() != want {
+			t.Errorf("findByQuadlet(%q) = %v, want %s", file, err, want)
+		}
+	}
+}
+
+func TestFindByQuadletSaysWhenItHasNoContainer(t *testing.T) {
+	f := &fakeHost{outputs: map[string]string{
+		"podman quadlet list": `[{"Name": "worker.container", "UnitName": "worker.service"}, {"Name": "twice.container", "UnitName": "twice.service"}, {"Name": "twice.container", "UnitName": "twice.service"}, {"Name": "broken.container", "UnitName": ""}]`,
+	}}
+
+	for file, want := range map[string]string{
+		"worker.container": "worker.container has no container, so start it first.",
+		"twice.container":  "twice.container is installed more than once, so name its container instead.",
+		"broken.container": "Podman can't read broken.container, so it runs no container.",
+	} {
+		if _, err := findByQuadlet(context.Background(), f.sources().Podman, file); err == nil || err.Error() != want {
+			t.Errorf("findByQuadlet(%q) = %v, want %s", file, err, want)
+		}
+	}
+}
+
 func TestFindRefusesAnInvalidNameBeforePodmanRuns(t *testing.T) {
 	f := &fakeHost{}
 	_, _ = find(context.Background(), f.sources().Podman, "--all")

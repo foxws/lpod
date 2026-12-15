@@ -187,6 +187,7 @@ func newContainerExec() *cobra.Command {
 	}
 
 	command.Flags().Bool("json", false, "print the result as JSON, which is the only way it prints it")
+	command.Flags().BoolVar(&options.Quadlet, "quadlet", false, "NAME is a container Quadlet, such as NAME.container, whose container it runs in")
 	command.Flags().BoolVar(&options.Stdin, "stdin", false, "pass lpod's input on to the command, such as a password")
 	command.Flags().StringVar(&options.User, "user", "", "run it as this user")
 	command.Flags().StringVar(&options.Workdir, "workdir", "", "run it in this directory")

@@ -82,6 +82,55 @@ func find(ctx context.Context, client podman.Client, name string) (found, error)
 	return found{}, fmt.Errorf("No container named %s.", name) //nolint:staticcheck // printed as it is
 }
 
+// findByQuadlet reads the containers and Quadlets, and finds the container
+// of the installed container Quadlet file, such as "hello-worker.container",
+// by the unit Quadlet runs it with, so ContainerName= and ServiceName=
+// count. It's an error when no container of the Quadlet is there, such as
+// before its unit first started.
+func findByQuadlet(ctx context.Context, client podman.Client, file string) (found, error) {
+	if err := names.Valid(file); err != nil || !strings.HasSuffix(file, ".container") {
+		return found{}, fmt.Errorf("Invalid Quadlet: %s. Name a container Quadlet, such as NAME.container.", file) //nolint:staticcheck // printed as it is
+	}
+
+	quadlets, err := client.Quadlets(ctx)
+	if err != nil {
+		return found{}, err
+	}
+
+	var installed []podman.Quadlet
+	for _, quadlet := range quadlets {
+		if quadlet.Name == file {
+			installed = append(installed, quadlet)
+		}
+	}
+
+	switch {
+	case len(installed) == 0:
+		return found{}, fmt.Errorf("No Quadlet named %s is installed.", file) //nolint:staticcheck // printed as it is
+	case len(installed) > 1:
+		return found{}, fmt.Errorf("%s is installed more than once, so name its container instead.", file) //nolint:staticcheck // printed as it is
+	case installed[0].UnitName == "":
+		return found{}, fmt.Errorf("Podman can't read %s, so it runs no container.", file) //nolint:staticcheck // printed as it is
+	}
+
+	containers, err := client.Containers(ctx)
+	if err != nil {
+		return found{}, err
+	}
+
+	units := podman.ByUnit(quadlets)
+
+	for _, container := range containers {
+		if container.IsInfra || container.Unit() != installed[0].UnitName {
+			continue
+		}
+
+		return found{Container: container, Summary: describe(container, units, nil), Quadlet: &installed[0]}, nil
+	}
+
+	return found{}, fmt.Errorf("%s has no container, so start it first.", file) //nolint:staticcheck // printed as it is
+}
+
 // named says whether name is the container's name, or its ID or the start
 // of it, at least 12 characters of it.
 func named(container podman.Container, name string) bool {
