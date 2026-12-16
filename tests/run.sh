@@ -2157,6 +2157,43 @@ holds "--host=evil.service reached a command before --" test "$(sed 's/ -- .*//'
 lpod evil logs --json
 calls "journalctl --user --unit=--host=evil.service --lines=100 --output=json --no-pager" 1
 
+test_case "a container's unit label that starts with - never reaches a command as an option"
+
+# A drop-in names the unit, and a running container has it as its
+# PODMAN_SYSTEMD_UNIT label, so the container commands find the Quadlet by
+# that label...
+add_quadlet evil.container "" $'[Container]\nImage=docker.io/library/alpine:3'
+mkdir -p "${LPOD_TEST_HOST}/quadlets/evil.container.d"
+printf '%s\n' '[Container]' 'ServiceName=--host=evil' > "${LPOD_TEST_HOST}/quadlets/evil.container.d/name.conf"
+
+for SOURCE in ps inspect; do
+    jq '. + [first(.[] | select((.Names[0] // .Name) == "demo-app"))
+        | .Id = "9999999999999999999999999999999999999999999999999999999999999999"
+        | if has("Names") then .Names = ["evil"] | .Labels = {PODMAN_SYSTEMD_UNIT: "--host=evil.service"} | .Networks = []
+          else .Name = "evil" | .Config.Labels = {PODMAN_SYSTEMD_UNIT: "--host=evil.service"} end]' \
+        "${LPOD_TEST_HOST}/${SOURCE}.json" > "${WORK}/${SOURCE}.json"
+    mv "${WORK}/${SOURCE}.json" "${LPOD_TEST_HOST}/${SOURCE}.json"
+done
+
+lpod containers --json
+check 'first(.containers[] | select(.name == "evil")) | .quadlet == "evil.container" and .unit == "--host=evil.service"'
+
+forget_calls
+lpod container evil inspect --json
+check '.container.quadlet == "evil.container"'
+calls "systemctl --user show --property=Id,NRestarts --timestamp=unix -- --host=evil.service" 1
+
+lpod container evil logs --json
+calls "journalctl --user --unit=--host=evil.service --lines=200 --output=json --no-pager" 1
+
+lpod container evil restart --json && check '.ok'
+calls "systemctl --user --no-block restart -- --host=evil.service" 1
+calls_like "^podman restart" 0
+
+# No argument before "--" is the unit's name, which journalctl's
+# --unit=NAME isn't...
+holds "--host=evil.service reached a command before --" test "$(sed 's/ -- .*//' "$LPOD_TEST_LOG" | grep -c -- ' --host')" -eq 0
+
 test_case "APP remove passes names after --, and only removes the plain ones no one else uses"
 add_quadlet evil-app.container evil "$(printf '%s\n' '[Container]' \
     'Image=--all' 'Image=docker.io/library/valkey:9' 'Image=docker.io/library/alpine:3' \
