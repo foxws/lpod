@@ -852,6 +852,19 @@ lpod_status ghost reload --json
 exited_with 1
 said "No application or Quadlet named ghost is installed."
 
+test_case "APP reload that failed says what the unit logged since, as systemd only points at the journal"
+printf 'ReloadFails=exit-code\n' >> "${LPOD_TEST_HOST}/units/demo-app.service"
+printf '%s\n' '{"__REALTIME_TIMESTAMP": "1795000000000000", "_SYSTEMD_USER_UNIT": "demo-app.service", "PRIORITY": "3", "MESSAGE": "Error: unrecognized directive: reverse_proxi"}' > "${LPOD_TEST_HOST}/journal.jsonl"
+lpod_status demo reload --json
+exited_with 1
+said "Job for demo-app.service failed because the control process exited with error code."
+said "demo-app.service logged:"
+said "Error: unrecognized directive: reverse_proxi"
+calls_like "^journalctl --user --unit=demo-app.service --since=@[0-9]+ --lines=10 --output=json --no-pager$" 1
+forget_calls
+lpod_status demo reload --no-block --json
+calls_like "^journalctl" 0
+
 test_case "APP down --force kills every service, and clears its failed state"
 lpod demo down --force --json && check '.ok'
 calls_like "^systemctl --user --no-block stop (-- )?demo-app.service demo-valkey.service$" 1

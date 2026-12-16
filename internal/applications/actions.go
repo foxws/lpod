@@ -3,13 +3,16 @@ package applications
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/foxws/lpod/internal/images"
+	"github.com/foxws/lpod/internal/journal"
 	"github.com/foxws/lpod/internal/ondemand"
 	"github.com/foxws/lpod/internal/podman"
 	"github.com/foxws/lpod/internal/suspend"
@@ -44,7 +47,17 @@ type Actor struct {
 	// Sleep waits between the looks of "down --force". It's time.Sleep
 	// when it's nil.
 	Sleep func(time.Duration)
+	// Journal reads what a reload that failed logged. Without its Run,
+	// the error is systemd's alone.
+	Journal journal.Reader
+	// Now is the time a reload starts, for the journal. It's time.Now
+	// when it's nil.
+	Now func() time.Time
 }
+
+// reloadLines are how many of the lines a reload that failed logged its
+// error gives, the last ones.
+const reloadLines = 10
 
 // Start starts the application app's main unit, for "lpod APP up". An
 // on-demand application's main unit has StopWhenUnneeded=yes, so started on
@@ -100,12 +113,41 @@ func (a Actor) startMain(ctx context.Context, app Resolved, action string, wait 
 // ReloadSignal= gives it, such as "caddy reload" for a proxy, so a tool
 // such as Pods reloads any application the same way. A unit without one,
 // or that isn't running, fails with systemd's message. With wait, it waits
-// for the reload.
+// for the reload, and when that fails, the error has what the unit logged
+// since the reload started, such as caddy's own error: systemd's only says
+// to look in the journal.
 func (a Actor) Reload(ctx context.Context, app Resolved, wait bool) error {
 	ctx, cancel := context.WithTimeout(ctx, actTimeout)
 	defer cancel()
 
-	return a.Systemd.Act(ctx, "reload", wait, app.Main)
+	now := a.Now
+	if now == nil {
+		now = time.Now
+	}
+
+	started := now()
+
+	err := a.Systemd.Act(ctx, "reload", wait, app.Main)
+	if err == nil || !wait || a.Journal.Run == nil {
+		return err
+	}
+
+	// journalctl reads "@SECONDS" as a time, so a line from the second
+	// before the reload may come along...
+	entries, journalErr := a.Journal.Read(ctx, "--unit="+app.Main, "--since=@"+strconv.FormatInt(started.Unix(), 10), "--lines="+strconv.Itoa(reloadLines))
+
+	var logged []string
+	for _, entry := range entries {
+		if message := strings.TrimSpace(entry.Message); message != "" {
+			logged = append(logged, message)
+		}
+	}
+
+	if journalErr != nil || len(logged) == 0 {
+		return err
+	}
+
+	return fmt.Errorf("%w\n%s logged:\n%s", err, app.Main, strings.Join(logged, "\n"))
 }
 
 // Stop stops every service of the application app, for "lpod APP down",
