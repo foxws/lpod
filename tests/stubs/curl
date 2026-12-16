@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# A stand-in for curl that serves lpod's releases from LPOD_TEST_RELEASE:
+# "curl ... -o TARGET URL" copies the file the URL names, from
+# .../releases/latest/download/NAME or .../releases/download/vX.Y.Z/NAME,
+# and fails as "curl -f" does when the release has no such file. Every call
+# is logged to LPOD_TEST_LOG as "curl URL"...
+
+RELEASE="${LPOD_TEST_RELEASE:?}"
+TARGET=""
+URL="${*: -1}"
+
+# Only -o takes a value lpod and install.sh need, and the URL comes last...
+while [ "$#" -gt 1 ]; do
+    if [ "$1" == "-o" ]; then
+        TARGET="$2"
+        shift
+    fi
+
+    shift
+done
+
+echo "curl ${URL}" >> "${LPOD_TEST_LOG:?}"
+
+case "$URL" in
+    https://github.com/foxws/lpod/releases/latest/download/* | https://github.com/foxws/lpod/releases/download/v*/*)
+        NAME="${URL##*/}"
+        ;;
+
+    *)
+        echo "curl stub: unexpected call: ${URL}" >&2
+
+        exit 1
+        ;;
+esac
+
+if [ -z "$TARGET" ] || [ ! -f "${RELEASE}/${NAME}" ]; then
+    echo "curl: (22) The requested URL returned error: 404" >&2
+
+    exit 22
+fi
+
+cp "${RELEASE}/${NAME}" "$TARGET"

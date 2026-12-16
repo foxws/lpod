@@ -36,6 +36,7 @@ export XDG_CACHE_HOME="${WORK}/cache"
 export XDG_CONFIG_HOME="${WORK}/config"
 export LPOD_TEST_HOST="${WORK}/host"
 export LPOD_TEST_LOG="${WORK}/calls.log"
+export LPOD_TEST_RELEASE="${WORK}/release"
 
 OLD_VALKEY="a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
 OUTPUT=""
@@ -2055,6 +2056,121 @@ for COMMAND in self-update self-upgrade upgrade; do
     exited_with 1
     said "Unknown option: --force"
 done
+
+# The release binary install.sh picks on this machine...
+case "$(uname -m)" in
+    aarch64|arm64) RELEASE_BINARY="lpod-linux-arm64" ;;
+    *) RELEASE_BINARY="lpod-linux-amd64" ;;
+esac
+
+INSTALL_DIR="${WORK}/install"
+LATEST="https://github.com/foxws/lpod/releases/latest/download"
+
+# Starts a release with a binary that prints VERSION, and the lpod
+# install.sh finds installed already, which prints v1.0.0. SHA256SUMS is
+# left to the test...
+function new_release {
+    local VERSION="$1"
+
+    rm -rf "$LPOD_TEST_RELEASE" "$INSTALL_DIR"
+    mkdir -p "$LPOD_TEST_RELEASE" "$INSTALL_DIR"
+    printf '#!/bin/sh\necho "lpod %s"\n' "$VERSION" > "${LPOD_TEST_RELEASE}/${RELEASE_BINARY}"
+    printf '#!/bin/sh\necho "lpod v1.0.0"\n' > "${INSTALL_DIR}/lpod"
+    chmod +x "${LPOD_TEST_RELEASE}/${RELEASE_BINARY}" "${INSTALL_DIR}/lpod"
+}
+
+# Writes the release's SHA256SUMS for its files NAMES, as "sha256sum" does
+# with FLAGS...
+function release_sums {
+    local FLAGS="$1"
+    shift
+
+    # shellcheck disable=SC2086 # FLAGS is empty or one flag
+    (cd "$LPOD_TEST_RELEASE" && sha256sum $FLAGS -- "$@") > "${WORK}/SHA256SUMS"
+    mv "${WORK}/SHA256SUMS" "${LPOD_TEST_RELEASE}/SHA256SUMS"
+}
+
+# Runs install.sh into INSTALL_DIR, as lpod_status runs lpod...
+function installer {
+    STATUS=0
+    OUTPUT="$(cd "$HOME" && LPOD_INSTALL_DIR="$INSTALL_DIR" bash "${ROOT}/install.sh" 2> "${WORK}/stderr")" || STATUS=$?
+}
+
+# Checks that install.sh left the lpod that was installed before...
+function kept_installed {
+    holds "install.sh replaced the installed lpod: $(cat "${WORK}/stderr")" test "$("${INSTALL_DIR}/lpod" --version)" == "lpod v1.0.0"
+    holds "install.sh installed lpod.sh" test ! -e "${INSTALL_DIR}/lpod.sh"
+}
+
+test_case "install.sh installs a release whose files match its SHA256SUMS"
+new_release v9.9.9
+release_sums "" "$RELEASE_BINARY"
+installer
+exited_with 0
+holds "install.sh didn't install the release's binary" cmp -s "${LPOD_TEST_RELEASE}/${RELEASE_BINARY}" "${INSTALL_DIR}/lpod"
+holds "install.sh didn't say what it upgraded: ${OUTPUT}" grep -qF "Upgraded lpod v1.0.0 to lpod v9.9.9" <<< "$OUTPUT"
+calls "curl ${LATEST}/SHA256SUMS" 1
+calls "curl ${LATEST}/${RELEASE_BINARY}" 1
+
+# A pinned release downloads from its tag, and SHA256SUMS can list a file
+# as "sha256sum --binary" does, with a "*" before its name...
+new_release v9.9.8
+release_sums --binary "$RELEASE_BINARY"
+LPOD_VERSION=v9.9.8 installer
+exited_with 0
+holds "install.sh didn't install the pinned release: ${OUTPUT}" grep -qF "Upgraded lpod v1.0.0 to lpod v9.9.8" <<< "$OUTPUT"
+calls "curl https://github.com/foxws/lpod/releases/download/v9.9.8/${RELEASE_BINARY}" 1
+
+test_case "install.sh installs nothing that doesn't match its release's SHA256SUMS"
+
+# A binary that changed after SHA256SUMS was written...
+new_release v9.9.9
+release_sums "" "$RELEASE_BINARY"
+printf '# changed\n' >> "${LPOD_TEST_RELEASE}/${RELEASE_BINARY}"
+installer
+exited_with 1
+said "The checksum of ${RELEASE_BINARY} doesn't match the release's SHA256SUMS. Nothing was installed."
+kept_installed
+
+# A release without SHA256SUMS: nothing else is downloaded...
+new_release v9.9.9
+forget_calls
+installer
+exited_with 1
+said "Could not download SHA256SUMS of latest, so lpod can't be verified. Nothing was installed."
+calls_like "^curl .*/${RELEASE_BINARY}$" 0
+kept_installed
+
+# A binary SHA256SUMS lists, which doesn't download...
+new_release v9.9.9
+release_sums "" "$RELEASE_BINARY"
+rm "${LPOD_TEST_RELEASE}/${RELEASE_BINARY}"
+installer
+exited_with 1
+said "Could not download ${RELEASE_BINARY} (latest)."
+kept_installed
+
+# A SHA256SUMS that lists neither the binary nor the bash script, so what
+# downloads can't be checked: install.sh doesn't download it...
+new_release v9.9.9
+printf '%s  %s\n' "$(printf '0%.0s' {1..64})" "lpod-linux-riscv64" > "${LPOD_TEST_RELEASE}/SHA256SUMS"
+forget_calls
+installer
+exited_with 1
+said "latest has neither ${RELEASE_BINARY} nor the bash script lpod. Nothing was installed."
+calls_like "^curl .*/${RELEASE_BINARY}$" 0
+kept_installed
+
+# An older release's bash script that doesn't match, next to a binary that
+# does: neither is installed...
+new_release v4.4.0
+printf '#!/usr/bin/env bash\necho "lpod v4.4.0"\n' > "${LPOD_TEST_RELEASE}/lpod"
+release_sums "" "$RELEASE_BINARY" lpod
+printf '# changed\n' >> "${LPOD_TEST_RELEASE}/lpod"
+installer
+exited_with 1
+said "The checksum of lpod doesn't match the release's SHA256SUMS. Nothing was installed."
+kept_installed
 
 test_case "volume rm and network rm remove one by its name"
 lpod volume rm demo-data --json && check '.ok'
