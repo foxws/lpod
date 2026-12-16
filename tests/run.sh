@@ -48,7 +48,7 @@ function test_case {
     TEST="$1"
     rm -rf "$LPOD_TEST_HOST" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME"
     mkdir -p "$HOME" "${XDG_CONFIG_HOME}/systemd/user"
-    cp -r "${ROOT}/tests/host" "$LPOD_TEST_HOST"
+    cp -R "${ROOT}/tests/host" "$LPOD_TEST_HOST"
     cp "${LPOD_TEST_HOST}/systemd/"* "${XDG_CONFIG_HOME}/systemd/user/"
     : > "$LPOD_TEST_LOG"
 }

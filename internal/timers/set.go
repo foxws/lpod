@@ -164,13 +164,13 @@ func Unit(app string, timer Stored) string {
 	_ = encoder.Encode(timer)
 
 	var unit strings.Builder
-	unit.WriteString("# Written by \"lpod " + app + " timers set\". See \"Timers\" in lpod's docs/commands.md.\n")
-	unit.WriteString(prefix + strings.TrimSuffix(settings.String(), "\n") + "\n")
-	unit.WriteString("[Unit]\nDescription=" + app + " " + timer.Name + " timer\n\n")
-	unit.WriteString("[Timer]\nUnit=" + timer.Service + "\n")
+	fmt.Fprintf(&unit, "# Written by \"lpod %s timers set\". See \"Timers\" in lpod's docs/commands.md.\n", app)
+	fmt.Fprintf(&unit, "%s%s\n", prefix, strings.TrimSuffix(settings.String(), "\n"))
+	fmt.Fprintf(&unit, "[Unit]\nDescription=%s %s timer\n\n", app, timer.Name)
+	fmt.Fprintf(&unit, "[Timer]\nUnit=%s\n", timer.Service)
 
 	for _, event := range timer.OnCalendar {
-		unit.WriteString("OnCalendar=" + event + "\n")
+		fmt.Fprintf(&unit, "OnCalendar=%s\n", event)
 	}
 
 	if timer.Persistent != nil {
@@ -178,7 +178,7 @@ func Unit(app string, timer Stored) string {
 	}
 
 	if timer.RandomizedDelaySec != nil {
-		unit.WriteString("RandomizedDelaySec=" + *timer.RandomizedDelaySec + "\n")
+		fmt.Fprintf(&unit, "RandomizedDelaySec=%s\n", *timer.RandomizedDelaySec)
 	}
 
 	unit.WriteString("\n[Install]\nWantedBy=timers.target\n")
