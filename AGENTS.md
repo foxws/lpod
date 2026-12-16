@@ -18,7 +18,8 @@ lpod runs Podman Quadlet applications on a host. [Pods](https://github.com/foxws
 ## The JSON contract
 
 - Every `--json` command prints one JSON object with `contract`. A command that only changes something prints `{"contract": 1, "ok": true}` (`contract.Done`). Errors go to stderr with a non-zero exit code, and Pods shows that text.
-- Pods parses these payloads, and its tests keep a copy of `tests/fixtures/contract-1` in `tests/Fixtures/lpod/contract-1`. Keep both copies the same.
+- Pods parses these payloads, and its tests keep a copy of `tests/fixtures/contract-1` in `tests/Fixtures/lpod/contract-1`. Keep both copies the same, byte for byte.
+- Pods formats its copies with `pnpm exec vp check --fix`. Write a new or changed fixture in that style, or copy it back from Pods' formatted copy.
 - Adding a key doesn't change the contract. Renaming, removing or changing the type of one is a breaking change, which bumps `contract.Current`. Pods refuses a contract it doesn't know.
 - Pods and lpod change together, and Pods is young, so breaking changes are fine when they make the contract better. Make them on purpose: bump `contract.Current`, add the new fixtures, and change Pods with them.
 - A new command or key also updates its fixture, `docs/commands.md`, and `tests/run.sh`.
