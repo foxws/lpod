@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"regexp"
@@ -61,10 +62,10 @@ func actionsHelp(root *cobra.Command) string {
 			continue
 		}
 
-		help.WriteString("{{if not .HasParent}}\n" + group.title + ":\n")
+		fmt.Fprintf(&help, "{{if not .HasParent}}\n%s:\n", group.title)
 
 		for _, action := range actionLines(command, "lpod "+group.name, group.placeholder) {
-			help.WriteString("  " + action + "\n")
+			fmt.Fprintf(&help, "  %s\n", action)
 		}
 
 		help.WriteString("{{end}}")

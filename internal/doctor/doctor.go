@@ -387,15 +387,15 @@ func Text(w io.Writer, report contract.Doctor, colors bool) error {
 	}
 
 	var out strings.Builder
-	out.WriteString(paint("1", "lpod "+report.Lpod+" doctor") + "\n\n")
+	fmt.Fprintf(&out, "%s\n\n", paint("1", "lpod "+report.Lpod+" doctor"))
 
 	for _, check := range report.Checks {
 		mark := map[string]string{OK: paint("32", "✓"), Warn: paint("33", "!"), Fail: paint("31", "✗")}[check.Status]
-		out.WriteString("  " + mark + " " + check.Message + "\n")
+		fmt.Fprintf(&out, "  %s %s\n", mark, check.Message)
 
 		if check.Fix != "" {
 			for line := range strings.SplitSeq(check.Fix, "\n") {
-				out.WriteString("      " + line + "\n")
+				fmt.Fprintf(&out, "      %s\n", line)
 			}
 		}
 	}

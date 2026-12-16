@@ -3,6 +3,7 @@ package applications
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -39,7 +40,7 @@ func (f *fakeActor) run(_ context.Context, name string, args ...string) ([]byte,
 				state = "active"
 			}
 
-			out.WriteString("Id=" + unit + "\nActiveState=" + state + "\n\n")
+			fmt.Fprintf(&out, "Id=%s\nActiveState=%s\n\n", unit, state)
 		}
 
 		return []byte(out.String()), nil
