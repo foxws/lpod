@@ -7,7 +7,12 @@
         { "id": "podman", "status": "ok", "message": "Podman 6.2.0 with Quadlet", "fix": "" },
         { "id": "cgroups", "status": "ok", "message": "cgroup v2 is in use, which Quadlet needs", "fix": "" },
         { "id": "storage", "status": "ok", "message": "Podman stores images with the overlay driver", "fix": "" },
-        { "id": "linger", "status": "warn", "message": "Linger is off, so services stop when you log out and don't start at boot", "fix": "loginctl enable-linger blue" },
+        {
+            "id": "linger",
+            "status": "warn",
+            "message": "Linger is off, so services stop when you log out and don't start at boot",
+            "fix": "loginctl enable-linger blue"
+        },
         { "id": "failed-services", "status": "ok", "message": "No applications' services have failed", "fix": "" }
     ]
 }
