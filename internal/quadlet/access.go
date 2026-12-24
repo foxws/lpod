@@ -3,6 +3,8 @@ package quadlet
 import (
 	"strings"
 
+	"go.podman.io/podman/v6/pkg/specgenutilexternal"
+
 	"github.com/foxws/lpod/internal/contract"
 	"github.com/foxws/lpod/internal/podman"
 )
@@ -18,16 +20,23 @@ var podmanArgs = []string{"PodmanArgs", "GlobalArgs", "ContainersConfModule"}
 
 // HostAccess is what files reach on the host beyond their containers, for
 // "lpod quadlet check": the host folders they bind-mount, the host devices
-// a container gets, the commands they run on the host, the arguments Quadlet passes to Podman unchecked, and a
-// kube's YAML or a build's context, whose own paths lpod doesn't read.
-// Values are as the files write them, specifiers and all. It only shows
+// a container gets, the commands they run on the host, the arguments
+// Quadlet passes to Podman unchecked, and a kube's YAML or a build's
+// Containerfile and context, whose own paths lpod doesn't read. A drop-in is
+// read as its Quadlet's type, on its own, so what it adds is under its name,
+// and what it resets still shows. Values are as the files write them, specifiers and all. It only shows
 // them, so a tool such as Pods can ask before installing: lpod refuses
 // none of them.
 func HostAccess(files []File) []contract.HostAccess {
 	access := []contract.HostAccess{}
 
 	for _, file := range files {
-		unit := Parse(podman.Quadlet{Name: file.Name}, file.Content)
+		name := file.Name
+		if quadlet, isDropin := dropinOf(name); isDropin {
+			name = quadlet
+		}
+
+		unit := Parse(podman.Quadlet{Name: name}, file.Content)
 		add := func(kind, key string, values []string) {
 			for _, value := range values {
 				if value != "" {
@@ -53,7 +62,12 @@ func HostAccess(files []File) []contract.HostAccess {
 		case "kube":
 			add("kube", "Yaml", unit.All("Yaml"))
 		case "build":
+			add("bind", "Volume", filter(unit.All("Volume"), bindVolume))
+			add("build", "File", unit.All("File"))
 			add("build", "SetWorkingDirectory", unit.All("SetWorkingDirectory"))
+		case "network", "image":
+			// They have no paths of their own to show, only what every
+			// Quadlet can have, below...
 		default:
 			// An .env or a kube's YAML isn't a Quadlet...
 			continue
@@ -99,13 +113,11 @@ func bindVolume(value string) bool {
 	return ok && hostSource(source)
 }
 
-// bindMount says whether Mount= is of type=bind.
+// bindMount says whether Mount= mounts paths of the host: with type=bind, or
+// type=glob, which bind-mounts each path that matches. Podman's own parser
+// reads the type, quotes included, and a value it can't read counts too.
 func bindMount(value string) bool {
-	for _, field := range strings.Split(value, ",") {
-		if strings.TrimSpace(field) == "type=bind" {
-			return true
-		}
-	}
+	kind, _, err := specgenutilexternal.FindMountType(value)
 
-	return false
+	return err != nil || kind == "bind" || kind == "glob"
 }

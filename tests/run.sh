@@ -987,9 +987,28 @@ keeps_contract quadlet-check '.host_access[0]'
 lpod quadlet check --stdin --json <<< '{"files": [{"name": "web.container", "content": "[Container]\nImagee=docker.io/library/nginx\nVolume=/srv:/srv\n"}]}'
 check '.valid == false and .host_access == [{"file": "web.container", "kind": "bind", "key": "Volume", "value": "/srv:/srv"}]'
 
+# A drop-in that comes with a Quadlet, as "quadlet fetch" names it, counts
+# too. "quadlet install" takes none...
+DROPIN='{"files": [
+    {"name": "web.container", "content": "[Container]\nImage=docker.io/library/nginx\n"},
+    {"name": "web.container.d/local.conf", "content": "[Service]\nExecStartPre=/bin/true\n"},
+    {"name": "web.network", "content": "[Network]\n\n[Service]\nExecStartPre=/bin/false\n"}
+]}'
+lpod quadlet check --stdin --json <<< "$DROPIN"
+check '.valid and [.host_access[] | [.file, .kind, .key, .value]] == [
+    ["web.container.d/local.conf", "command", "ExecStartPre", "/bin/true"],
+    ["web.network", "command", "ExecStartPre", "/bin/false"]
+]'
+lpod_status quadlet install web --stdin --json <<< "$DROPIN"
+exited_with 1
+said "Invalid Quadlet file name: web.container.d/local.conf."
+lpod_status quadlet check --stdin --json <<< '{"files": [{"name": "web.container.d/local.conf", "content": "[Container]\n"}]}'
+exited_with 1
+said "web.container.d/local.conf is a drop-in of web.container, which isn't on stdin."
+
 test_case "quadlet check and install refuse a file name that isn't a plain Quadlet's, before writing anything"
 
-for NAME in ../hello.container hello.container.d/lpod-ondemand.conf .hidden.container hello.conf hello; do
+for NAME in ../hello.container hello.container.d/lpod-ondemand.conf hello.container.d/../x.conf ../hello.container.d/x.conf .hidden.container hello.conf hello; do
     for COMMAND in "check" "install hello"; do
         # shellcheck disable=SC2086
         lpod_status quadlet $COMMAND --stdin --json < <(jq -n --arg name "$NAME" '{files: [{name: $name, content: "[Container]\n"}]}')
