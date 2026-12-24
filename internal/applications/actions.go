@@ -156,37 +156,60 @@ func (a Actor) Stop(ctx context.Context, app Resolved, wait bool) error {
 	ctx, cancel := context.WithTimeout(ctx, actTimeout)
 	defer cancel()
 
-	units, err := a.forgetSuspend(app)
+	units, unlock, err := a.forgetSuspend(ctx, app)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 
 	return a.Systemd.Act(ctx, "stop", wait, units...)
 }
 
 // forgetSuspend forgets what suspend paused for the application app, so a
 // visit doesn't start what the user stops, and returns its services with
-// suspend's path unit, which watches for that visit, when it has one.
-func (a Actor) forgetSuspend(app Resolved) ([]string, error) {
+// suspend's path unit, which watches for that visit, when it has one. It
+// has suspend's lock then, until the returned func lets it go: a tick that
+// runs while they stop would take that for its own doing, and start them.
+func (a Actor) forgetSuspend(ctx context.Context, app Resolved) ([]string, func(), error) {
+	unlock := func() {}
+
 	if a.SuspendDir == "" {
-		return app.Services, nil
+		return app.Services, unlock, nil
 	}
 
 	path, err := suspend.StatePath(a.SuspendDir, app.Name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+
+	units := app.Services
+
+	if a.suspends(app) {
+		units = append(slices.Clone(units), suspend.PathUnit(app.Name))
+
+		if unlock, err = suspend.Lock(ctx, path); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	if err := suspend.Clear(path); err != nil {
-		return nil, err
+		unlock()
+
+		return nil, nil, err
 	}
 
-	unit := suspend.PathUnit(app.Name)
-	if _, err := os.Stat(filepath.Join(a.UnitDir, unit)); err != nil {
-		return app.Services, nil
+	return units, unlock, nil
+}
+
+// suspends says whether the application app has suspend's units.
+func (a Actor) suspends(app Resolved) bool {
+	if a.SuspendDir == "" {
+		return false
 	}
 
-	return append(slices.Clone(app.Services), unit), nil
+	_, err := os.Stat(filepath.Join(a.UnitDir, suspend.PathUnit(app.Name)))
+
+	return err == nil
 }
 
 // ForceStop stops every service of the application app right away, for
@@ -198,10 +221,18 @@ func (a Actor) ForceStop(ctx context.Context, app Resolved) error {
 	ctx, cancel := context.WithTimeout(ctx, actTimeout)
 	defer cancel()
 
-	units, err := a.forgetSuspend(app)
+	// A tick or wake of suspend can wait for the very container that's stuck,
+	// so it's killed, which lets its lock go. One that doesn't run has nothing
+	// to kill...
+	if a.suspends(app) {
+		_ = a.Systemd.Kill(ctx, "SIGKILL", suspend.Services(app.Name)...)
+	}
+
+	units, unlock, err := a.forgetSuspend(ctx, app)
 	if err != nil {
 		return err
 	}
+	defer unlock()
 
 	if err := a.Systemd.Act(ctx, "stop", false, units...); err != nil {
 		return err

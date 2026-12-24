@@ -111,13 +111,11 @@ func (s State) Record(decision Decision, now time.Time, invocation string) State
 }
 
 // Clear forgets what suspend paused, for "lpod APP down", "APP remove" and
-// "suspend disable", so a later visit doesn't start what the user stopped,
-// with the lock of its ticks.
+// "suspend disable", so a later visit doesn't start what the user stopped.
+// The lock file stays, since the caller, or a tick, may have its lock.
 func Clear(path string) error {
-	for _, file := range []string{path, path + ".lock"} {
-		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 
 	return nil

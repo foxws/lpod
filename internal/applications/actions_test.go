@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/foxws/lpod/internal/journal"
 	"github.com/foxws/lpod/internal/ondemand"
 	"github.com/foxws/lpod/internal/podman"
+	"github.com/foxws/lpod/internal/suspend"
 	"github.com/foxws/lpod/internal/systemd"
 )
 
@@ -214,6 +216,79 @@ func TestForceStopGivesUpAfterTenSeconds(t *testing.T) {
 
 	if shows != 20 || !strings.HasSuffix(f.calls[len(f.calls)-1], "reset-failed -- shop.service shop-queue.service") {
 		t.Errorf("looked %d times, then ran %q", shows, f.calls[len(f.calls)-1])
+	}
+}
+
+// suspended is actor for shop with suspend on, whose lock is held until the
+// returned func lets it go.
+func (f *fakeActor) suspended(t *testing.T) (Actor, func()) {
+	t.Helper()
+
+	a := f.actor(t)
+	a.SuspendDir = t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(a.UnitDir, suspend.PathUnit("shop")), []byte("[Path]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	unlock, err := suspend.Lock(context.Background(), filepath.Join(a.SuspendDir, "shop.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return a, unlock
+}
+
+func TestStopWaitsForSuspend(t *testing.T) {
+	f := &fakeActor{}
+	a, unlock := f.suspended(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	if err := a.Stop(ctx, shop, true); err == nil || len(f.calls) != 0 {
+		t.Errorf("didn't wait for the lock: %v, ran %q", err, f.calls)
+	}
+
+	unlock()
+
+	if err := a.Stop(context.Background(), shop, true); err != nil {
+		t.Fatal(err)
+	}
+
+	if strings.Join(f.calls, "\n") != "systemctl --user stop -- shop.service shop-queue.service shop-suspend.path" {
+		t.Errorf("ran %q", f.calls)
+	}
+}
+
+func TestForceStopKillsSuspendFirst(t *testing.T) {
+	f := &fakeActor{}
+	a, unlock := f.suspended(t)
+
+	// The kill ends the tick that has the lock, which lets it go...
+	run := a.Systemd.Run
+	a.Systemd.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "shop-suspend.service") {
+			unlock()
+		}
+
+		return run(ctx, name, args...)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := a.ForceStop(ctx, shop); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{
+		"systemctl --user kill --signal=SIGKILL -- shop-suspend.service shop-suspend-wake.service",
+		"systemctl --user --no-block stop -- shop.service shop-queue.service shop-suspend.path",
+	}
+
+	if len(f.calls) < 2 || strings.Join(f.calls[:2], "\n") != strings.Join(want, "\n") {
+		t.Errorf("ran\n%s", strings.Join(f.calls, "\n"))
 	}
 }
 
