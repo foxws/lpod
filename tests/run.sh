@@ -1717,6 +1717,28 @@ holds "the state is still there" test ! -e "$SUSPEND_STATE"
 lpod demo suspend wake --json && prints_nothing
 calls_like "^systemctl --user start" 0
 
+test_case "APP down --force kills a tick of suspend that's stuck, before it stops the application"
+lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+forget_calls
+lpod demo down --force --json && check '.ok'
+calls_like "^systemctl --user kill --signal=SIGKILL (-- )?demo-suspend.service demo-suspend-wake.service$" 1
+
+test_case "APP suspend disable and APP down wait for a tick that runs"
+
+for COMMAND in "suspend disable" down; do
+    lpod demo suspend enable --stdin --json <<< "$SUSPEND"
+    exec {LOCK}> "${SUSPEND_STATE}.lock"
+    flock "$LOCK"
+    # shellcheck disable=SC2086
+    (cd "$HOME" && exec {LOCK}>&- && "$LPOD" demo $COMMAND --json > /dev/null 2>&1; : > "${WORK}/done") &
+    sleep 0.5
+    holds "${COMMAND} didn't wait for the lock" test ! -e "${WORK}/done"
+    exec {LOCK}>&-
+    wait "$!"
+    holds "${COMMAND} didn't go on once the lock was free" test -e "${WORK}/done"
+    rm -f "${WORK}/done"
+done
+
 test_case "APP suspend disable starts what it paused, and removes its units and state"
 lpod demo suspend enable --stdin --json <<< "$SUSPEND"
 lpod demo suspend tick --json
@@ -1725,6 +1747,7 @@ lpod demo suspend disable --json && check '.ok'
 calls_like "^systemctl --user start (-- )?demo-valkey.service$" 1
 calls_like "^systemctl --user disable --now (-- )?demo-suspend.timer demo-suspend.path$" 1
 calls_like "^systemctl --user reset-failed (-- )?demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path$" 1
+holds "the lock file is still there" test ! -e "${SUSPEND_STATE}.lock"
 
 for UNIT in demo-suspend.timer demo-suspend.service demo-suspend-wake.service demo-suspend.path; do
     holds "${UNIT} is still there" test ! -e "${SUSPEND_UNITS}/${UNIT}"

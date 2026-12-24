@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/foxws/lpod/internal/atomicfile"
@@ -66,6 +65,10 @@ func wakeUnit(app string) string    { return app + "-suspend-wake.service" }
 // PathUnit is the unit that watches the visits file while suspend paused
 // something, which "lpod APP down" stops.
 func PathUnit(app string) string { return app + "-suspend.path" }
+
+// Services are the units that run a tick or a wake, which "lpod APP down
+// --force" kills.
+func Services(app string) []string { return []string{serviceUnit(app), wakeUnit(app)} }
 
 // allUnits are all of an application's suspend units.
 func allUnits(app string) []string {
@@ -130,6 +133,12 @@ func (m Machine) Enable(ctx context.Context, app Application, r io.Reader) error
 		return err
 	}
 
+	unlock, err := m.lock(ctx, app.Name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	// Suspend replaces on-demand (#102): an application that's on demand,
 	// such as from Pods 1.x, runs all the time again first...
 	removed, err := ondemand.Remove(ctx, m.Systemd, m.UnitDir, app.Name, app.Main, app.Quadlets)
@@ -178,23 +187,55 @@ func (m Machine) Disable(ctx context.Context, app Application) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	unlock, err := m.lock(ctx, app.Name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	if err := m.wakeAll(ctx, app); err != nil {
 		return err
 	}
 
-	return m.Remove(ctx, app.Name)
+	return m.remove(ctx, app.Name)
+}
+
+// lock is Lock for the application app.
+func (m Machine) lock(ctx context.Context, app string) (func(), error) {
+	path, err := StatePath(m.StateDir, app)
+	if err != nil {
+		return nil, err
+	}
+
+	return Lock(ctx, path)
 }
 
 // Remove removes the units and the state of the application app's
 // suspend, without starting anything, for "lpod APP remove".
 func (m Machine) Remove(ctx context.Context, app string) error {
+	unlock, err := m.lock(ctx, app)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	return m.remove(ctx, app)
+}
+
+// remove is Remove for a caller that has the lock.
+func (m Machine) remove(ctx context.Context, app string) error {
+	path, err := StatePath(m.StateDir, app)
+	if err != nil {
+		return err
+	}
+
 	settings, err := m.Read(app)
 	if err != nil {
 		return err
 	}
 
 	if settings == nil {
-		return m.Clear(app)
+		return forget(path)
 	}
 
 	// A unit systemd doesn't know any more has nothing to stop...
@@ -206,7 +247,7 @@ func (m Machine) Remove(ctx context.Context, app string) error {
 		}
 	}
 
-	if err := m.Clear(app); err != nil {
+	if err := forget(path); err != nil {
 		return err
 	}
 
@@ -220,17 +261,6 @@ func (m Machine) Remove(ctx context.Context, app string) error {
 	_ = m.Systemd.ResetFailed(ctx, allUnits(app)...)
 
 	return nil
-}
-
-// Clear forgets what suspend paused for the application app, for "lpod APP
-// down", so a visit doesn't start what the user stopped.
-func (m Machine) Clear(app string) error {
-	path, err := StatePath(m.StateDir, app)
-	if err != nil {
-		return err
-	}
-
-	return Clear(path)
 }
 
 // wakeAll starts what suspend paused for the application app, when it's
@@ -263,14 +293,18 @@ func (m Machine) wakeAll(ctx context.Context, app Application) error {
 // Tick decides what to do now for the application app, and does it, for
 // "lpod APP suspend tick", which its timer runs every minute. With visited,
 // as from "lpod APP suspend wake", it decides as if there was a visit now.
+//
+// It has the lock but while the idle command runs, which can take long: a
+// visit or a command of the user goes first then. So it reads everything
+// again after it, and decides with that.
 func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decision, error) {
-	settings, err := m.Read(app.Name)
-	if err != nil {
-		return Decision{}, err
-	}
+	off := Decision{Action: Keep, Containers: []string{}, Reason: "suspend isn't on"}
 
-	if settings == nil {
-		return Decision{Action: Keep, Containers: []string{}, Reason: "suspend isn't on"}, nil
+	// Without suspend, there's no lock to make a file for...
+	if settings, err := m.Read(app.Name); err != nil {
+		return Decision{}, err
+	} else if settings == nil {
+		return off, nil
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -281,11 +315,19 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 		return Decision{}, err
 	}
 
-	unlock, err := lock(path)
+	unlock, err := Lock(ctx, path)
 	if err != nil {
 		return Decision{}, err
 	}
-	defer unlock()
+	defer func() { unlock() }()
+
+	// It may have been turned off while this waited...
+	settings, err := m.Read(app.Name)
+	if err != nil {
+		return Decision{}, err
+	} else if settings == nil {
+		return off, nil
+	}
 
 	if err := m.refresh(ctx, app.Name, *settings); err != nil {
 		return Decision{}, err
@@ -308,7 +350,35 @@ func (m Machine) Tick(ctx context.Context, app Application, visited bool) (Decis
 	decision := Decide(host)
 
 	if decision.Action == CheckIdle {
+		unlock()
+
 		idle, reason := m.idle(ctx, app, *settings.IdleCommand)
+
+		again, err := Lock(ctx, path)
+		if err != nil {
+			return Decision{}, err
+		}
+
+		unlock = again
+
+		// The answer is for the settings it was asked for...
+		now, err := m.Read(app.Name)
+		if err != nil {
+			return Decision{}, err
+		} else if now == nil {
+			return off, nil
+		} else if now.ID != settings.ID {
+			return Decision{Action: Keep, Containers: []string{}, Reason: "suspend was enabled again while the idle command ran"}, nil
+		}
+
+		if state, err = LoadState(path, settings.ID); err != nil {
+			return Decision{}, err
+		}
+
+		if host, err = m.host(ctx, app, *settings, state); err != nil {
+			return Decision{}, err
+		}
+
 		host.Idle, host.IdleReason = &idle, reason
 		decision = Decide(host)
 	}
@@ -454,29 +524,6 @@ func (m Machine) restart(ctx context.Context, app Application, paused, stopped [
 	}
 
 	return m.Systemd.Act(ctx, "start", true, stopped...)
-}
-
-// lock waits until no other tick or wake of the application whose state is
-// at path runs, as when a visit comes while the timer's tick runs, so they
-// take turns, and returns what lets the next one go.
-func lock(path string) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-
-	file, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
-		_ = file.Close()
-
-		return nil, err
-	}
-
-	// Closing the file lets the lock go...
-	return func() { _ = file.Close() }, nil
 }
 
 // host reads what Decide looks at.

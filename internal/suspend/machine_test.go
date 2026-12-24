@@ -508,10 +508,12 @@ func TestTickAsksTheIdleCommand(t *testing.T) {
 		t.Fatalf("decision %+v, %v", decision, err)
 	}
 
+	// The command can take long, so the units are read again after it...
 	h.called(t,
 		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-vite.service demo-horizon.service",
 		"podman ps --all --pod --format json",
 		"podman exec -- demo-horizon sh -c php artisan podman:idle",
+		"systemctl --user show --property=Id,ActiveState,InvocationID,ActiveEnterTimestamp --timestamp=unix -- demo-app.service demo-vite.service demo-horizon.service",
 	)
 
 	h.idleCode, h.idleOut = 0, ""
