@@ -452,7 +452,7 @@ type QuadletCheck struct {
 // bind-mounts ("bind"), a host device a container gets with AddDevice=
 // ("device"), a command systemd runs on the host ("command"),
 // arguments Quadlet passes to Podman unchecked ("podman_args"), or a kube's
-// YAML ("kube") or a build's context ("build"), whose paths lpod doesn't
+// YAML ("kube") or a build's Containerfile or context ("build"), whose paths lpod doesn't
 // read. Value is as the file writes it.
 type HostAccess struct {
 	File  string `json:"file"`

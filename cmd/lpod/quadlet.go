@@ -20,7 +20,7 @@ func newQuadlet() *cobra.Command {
 		Short: "Check Quadlet files with the generator, next to the installed ones",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			files, err := quadlet.ReadFiles(cmd.InOrStdin())
+			files, err := quadlet.ReadFilesWithDropins(cmd.InOrStdin())
 			if err != nil {
 				return err
 			}
